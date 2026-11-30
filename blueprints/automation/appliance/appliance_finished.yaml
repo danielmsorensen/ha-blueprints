@@ -1,0 +1,227 @@
+blueprint:
+  name: Appliance finished
+  description: >-
+    Watches a smart plug's power to tell when an appliance (for example a
+    washing machine) finishes, then notifies the phones of the people at home
+    and broadcasts on Google speakers. The phone notification stays until
+    someone taps the button, which clears it on every phone, or the next run
+    starts.
+
+
+    Needs the "Notify people at home" script blueprint. Speaker broadcasts
+    need the Google Assistant SDK integration. Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#appliance-finished
+  domain: automation
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/automation/appliance/appliance_finished.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    power_sensor:
+      name: Power sensor
+      description: The smart plug's power sensor (W).
+      selector:
+        entity:
+          domain: sensor
+          device_class: power
+    running_power:
+      name: Running above (W)
+      description: Power above this for a minute means a run has started.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 500
+          unit_of_measurement: W
+          mode: box
+    finished_power:
+      name: Finished below (W)
+      description: Must be above the appliance's standby power.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 500
+          unit_of_measurement: W
+          mode: box
+    finished_delay:
+      name: Finished after (minutes below)
+      description: >-
+        How long power must stay below the finished level. Longer than any
+        pause mid-cycle (e.g. soaking).
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: min
+          mode: box
+    min_run:
+      name: Minimum run (minutes)
+      description: Shorter runs (e.g. just choosing a programme) are ignored.
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 120
+          unit_of_measurement: min
+          mode: box
+    key:
+      name: Key
+      description: >-
+        Short unique ID, e.g. "washer". Notification tag and button action.
+        Must be unique per automation.
+      selector:
+        text: {}
+    people:
+      name: People
+      description: Whose phones are notified, if they're home.
+      selector:
+        entity:
+          domain: person
+          multiple: true
+    notify_script:
+      name: Notify script
+      description: A script made from the "Notify people at home" blueprint.
+      selector:
+        entity:
+          domain: script
+    title:
+      name: Notification title
+      default: Washing machine
+      selector:
+        text: {}
+    message:
+      name: Message
+      description: Phone notification and speaker broadcast.
+      default: The washing machine has finished
+      selector:
+        text: {}
+    done_label:
+      name: Button label
+      default: Emptied
+      selector:
+        text: {}
+    broadcast:
+      name: Broadcast on Google speakers
+      description: Only when one of the people is home.
+      default: true
+      selector:
+        boolean: {}
+    broadcast_rooms:
+      name: Broadcast rooms
+      description: >-
+        Google Home room names (as in the Google Home app). Empty = every
+        speaker.
+      default: []
+      selector:
+        text:
+          multiple: true
+    quiet_start:
+      name: Quiet hours start
+      description: No broadcast between quiet start and end. Phones still notified.
+      default: "23:30:00"
+      selector:
+        time: {}
+    quiet_end:
+      name: Quiet hours end
+      default: "09:00:00"
+      selector:
+        time: {}
+
+# Single: the run waits for the appliance to finish; repeat starts are ignored.
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input power_sensor
+    above: !input running_power
+    for:
+      minutes: 1
+    id: started
+  # A restart drops the wait; pick a run in progress back up.
+  - trigger: event
+    event_type: homeassistant_started
+    id: started
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: !input key
+    id: done
+
+variables:
+  power_sensor: !input power_sensor
+  running_power: !input running_power
+  min_run: !input min_run
+  key: !input key
+  people: !input people
+  notify_script: !input notify_script
+  title: !input title
+  message: !input message
+  done_label: !input done_label
+  broadcast: !input broadcast
+  broadcast_rooms: !input broadcast_rooms
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: done
+        sequence:
+          - action: "{{ notify_script }}"
+            data:
+              people: "{{ people }}"
+              clear: true
+              tag: "{{ key }}"
+
+      - conditions:
+          - condition: trigger
+            id: started
+          - condition: template
+            value_template: >-
+              {{ states(power_sensor) | float(0) > running_power | float(0) }}
+        sequence:
+          - variables:
+              started_at: "{{ now().timestamp() }}"
+          # A new run: last time's notification is stale.
+          - action: "{{ notify_script }}"
+            data:
+              people: "{{ people }}"
+              clear: true
+              tag: "{{ key }}"
+          - wait_for_trigger:
+              - trigger: numeric_state
+                entity_id: !input power_sensor
+                below: !input finished_power
+                for:
+                  minutes: !input finished_delay
+            timeout:
+              hours: 12
+            continue_on_timeout: false
+          - condition: template
+            value_template: >-
+              {{ now().timestamp() - started_at | float >= min_run | float(0) * 60 }}
+          - action: "{{ notify_script }}"
+            data:
+              people: "{{ people }}"
+              only_home: true
+              title: "{{ title }}"
+              message: "{{ message }}"
+              tag: "{{ key }}"
+              action_id: "{{ key }}"
+              action_title: "{{ done_label }}"
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ broadcast | bool
+                     and people | select('is_state', 'home') | list | count > 0 }}
+              - condition: time
+                after: !input quiet_end
+                before: !input quiet_start
+            then:
+              - action: notify.google_assistant_sdk
+                continue_on_error: true
+                data: >-
+                  {{ dict(message=message, target=broadcast_rooms)
+                     if broadcast_rooms | count > 0 else dict(message=message) }}

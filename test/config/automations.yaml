@@ -39,3 +39,39 @@
       people:
         - person.one
       notify_script: script.notify_people_at_home_defaults
+
+- id: ci_appliance_finished_washer
+  alias: "CI appliance_finished: washer, all inputs"
+  use_blueprint:
+    path: appliance/appliance_finished.yaml
+    input:
+      power_sensor: sensor.washing_machine_power
+      running_power: 10
+      finished_power: 10
+      finished_delay: 5
+      min_run: 10
+      key: washer
+      people:
+        - person.one
+        - person.two
+      notify_script: script.notify_people_at_home
+      title: Washing machine
+      message: The washing machine has finished
+      done_label: Emptied
+      broadcast: true
+      broadcast_rooms:
+        - Kitchen
+        - Living Room
+      quiet_start: "23:30:00"
+      quiet_end: "09:00:00"
+
+- id: ci_appliance_finished_minimal
+  alias: "CI appliance_finished: defaults only"
+  use_blueprint:
+    path: appliance/appliance_finished.yaml
+    input:
+      power_sensor: sensor.dishwasher_power
+      key: dishwasher
+      people:
+        - person.one
+      notify_script: script.notify_people_at_home
