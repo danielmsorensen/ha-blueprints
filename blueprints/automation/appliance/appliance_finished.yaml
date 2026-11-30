@@ -37,7 +37,7 @@ blueprint:
     finished_power:
       name: Finished below (W)
       description: Must be above the appliance's standby power.
-      default: 10
+      default: 8
       selector:
         number:
           min: 1
@@ -45,16 +45,16 @@ blueprint:
           unit_of_measurement: W
           mode: box
     finished_delay:
-      name: Finished after (minutes below)
+      name: Finished after (seconds below)
       description: >-
         How long power must stay below the finished level. Longer than any
         pause mid-cycle (e.g. soaking).
-      default: 5
+      default: 45
       selector:
         number:
-          min: 1
-          max: 60
-          unit_of_measurement: min
+          min: 10
+          max: 3600
+          unit_of_measurement: s
           mode: box
     min_run:
       name: Minimum run (minutes)
@@ -195,7 +195,7 @@ actions:
                 entity_id: !input power_sensor
                 below: !input finished_power
                 for:
-                  minutes: !input finished_delay
+                  seconds: !input finished_delay
             timeout:
               hours: 12
             continue_on_timeout: false

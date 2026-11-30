@@ -104,8 +104,9 @@ Detects a finished run from a smart plug's power sensor:
 
 1. Power above **Running above** for 1 minute: run started. Clears last
    run's notification.
-2. Power below **Finished below** for **Finished after** minutes: finished.
-   Runs shorter than **Minimum run** are ignored.
+2. Power below **Finished below** (8 W) for **Finished after** (45 s):
+   finished. Runs shorter than **Minimum run** are ignored, which also
+   absorbs long dips while a wash starts.
 3. Notifies the people at home (via the notify script) with a button
    (default "Emptied"). Tapping it on any phone clears every phone.
 4. Broadcasts the message on Google speakers through the Google Assistant SDK

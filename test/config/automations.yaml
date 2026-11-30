@@ -47,8 +47,8 @@
     input:
       power_sensor: sensor.washing_machine_power
       running_power: 10
-      finished_power: 10
-      finished_delay: 5
+      finished_power: 8
+      finished_delay: 45
       min_run: 10
       key: washer
       people:
