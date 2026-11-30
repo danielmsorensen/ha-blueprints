@@ -55,6 +55,9 @@ If there are any, it:
 Then until it's done:
 
 - Anyone arriving home re-notifies everyone at home.
+- At the re-send time (default 19:00), if it's still open, everyone at home
+  is notified again. HA can't tell when a push fails, so this covers push
+  service outages.
 - Tapping the button on any phone, or ticking the task off on any list,
   completes it on every list and clears every phone.
 - At the expire time on the event day, an unfinished task is removed and
@@ -83,6 +86,7 @@ collection days just work.
 | People | `person.dan`, `person.ning` | |
 | Notify script | `script.notify_people_at_home` | |
 | Notification title / Button label | `Bin Night` / `Mark completed` | |
+| Re-send in the evening / Re-send time | on / `19:00` | Only for a task still open and due today |
 | Refresh lists every (minutes) | `2` | Speeds up Google Tasks sync. 0 = off |
 
 ### How it tracks the task
