@@ -4,7 +4,7 @@ blueprint:
     The day before a calendar event (for example bin collection), adds one task
     naming all of tomorrow's events to one or more to-do lists (for example a
     local list plus Google Tasks) and notifies the people at home. Anyone
-    arriving home re-notifies everyone at home. Tapping the button on any phone, or ticking the task off on any list,
+    arriving home, and an evening re-send, re-notifies everyone at home. Tapping the button on any phone, or ticking the task off on any list,
     completes it everywhere and clears every phone. Unfinished tasks expire on
     the event day.
 
@@ -81,6 +81,19 @@ blueprint:
       default: Mark completed
       selector:
         text: {}
+    resend:
+      name: Re-send in the evening
+      description: >-
+        If the task is still open at the re-send time, notify the people at
+        home again. Covers push notifications lost to a push service outage.
+      default: true
+      selector:
+        boolean: {}
+    resend_time:
+      name: Re-send time
+      default: "19:00:00"
+      selector:
+        time: {}
     sync_interval:
       name: Refresh lists every (minutes)
       description: >-
@@ -118,6 +131,9 @@ triggers:
   - trigger: time
     at: !input expire_time
     id: expire
+  - trigger: time
+    at: !input resend_time
+    id: resend
   - trigger: event
     event_type: mobile_app_notification_action
     event_data:
@@ -154,6 +170,7 @@ variables:
   notify_script: !input notify_script
   notification_title: !input notification_title
   done_label: !input done_label
+  resend: !input resend
   # Stored in each task's description so we find it again by marker, not title.
   marker: "[ha:{{ task_key }}]"
   today: "{{ now().date() | string }}"
@@ -255,12 +272,15 @@ actions:
               action_id: "{{ task_key }}"
               action_title: "{{ done_label }}"
 
-      # ------------------------------------------- someone arrived home
+      # ------------------------- someone arrived home, or evening re-send
       - conditions:
           - condition: trigger
-            id: arrived
+            id: [arrived, resend]
           - condition: template
-            value_template: "{{ open_marked | count > 0 }}"
+            value_template: >-
+              {{ open_marked | count > 0 if trigger.id == 'arrived' else
+                 (resend | bool and open_marked | selectattr('due', 'eq', today)
+                  | list | count > 0) }}
         sequence:
           - action: "{{ notify_script }}"
             data:
