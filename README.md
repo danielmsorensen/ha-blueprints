@@ -9,6 +9,7 @@ stable and beta Home Assistant releases.
 | --- | --- | --- |
 | [Notify people at home](#notify-people-at-home) | Script: notify the phones of whoever is home, or clear a notification everywhere | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotify%2Fpeople_at_home.yaml) |
 | [Calendar chore task sync](#calendar-chore-task-sync) | Chore task (e.g. bins) from a calendar, on to-do lists + phones, completed everywhere at once | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fhousehold%2Ftask_sync.yaml) |
+| [Appliance finished](#appliance-finished) | Smart plug power says an appliance finished: phones of people home + Google speaker broadcast | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fappliance%2Fappliance_finished.yaml) |
 
 ---
 
@@ -95,7 +96,28 @@ Google Tasks is normally polled every 30 minutes. While a task may be open
 (start time the day before until expire time), the lists are refreshed every
 few minutes so ticking it off in Google Tasks clears phones quickly.
 
-### Updating
+## Appliance finished
+
+[`blueprints/automation/appliance/appliance_finished.yaml`](blueprints/automation/appliance/appliance_finished.yaml)
+
+Detects a finished run from a smart plug's power sensor:
+
+1. Power above **Running above** for 1 minute: run started. Clears last
+   run's notification.
+2. Power below **Finished below** (8 W) for **Finished after** (45 s):
+   finished. Runs shorter than **Minimum run** are ignored, which also
+   absorbs long dips while a wash starts.
+3. Notifies the people at home (via the notify script) with a button
+   (default "Emptied"). Tapping it on any phone clears every phone.
+4. Broadcasts the message on Google speakers through the Google Assistant SDK
+   integration, unless in quiet hours (default 23:30–09:00) or nobody is home.
+   **Broadcast rooms** are Google Home room names; empty = all speakers.
+
+Pick thresholds from the plug's history: standby power below **Finished
+below**, mid-cycle pauses shorter than **Finished after**. A restart mid-run
+picks the run back up.
+
+## Updating
 
 In Home Assistant: **Settings → Automations & scenes → Blueprints**, then
 **⋮ → Re-import blueprint**. Automations and scripts using it pick up the
