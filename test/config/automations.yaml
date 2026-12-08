@@ -75,3 +75,75 @@
       people:
         - person.one
       notify_script: script.notify_people_at_home
+
+- id: ci_climate_engine_all
+  alias: "CI climate_engine: all inputs"
+  use_blueprint:
+    path: climate/climate_engine.yaml
+    input:
+      matrix: matrix_helper.climate_profiles
+      rule_label: climate_rule
+      enabled: input_boolean.climate_rules_enabled
+      occupancy:
+        - condition: or
+          conditions:
+            - condition: state
+              entity_id: person.one
+              state: home
+              for:
+                minutes: 2
+            - condition: state
+              entity_id: person.two
+              state: home
+              for:
+                minutes: 2
+      watch:
+        - person.one
+        - person.two
+        - input_select.day_type
+      away_until: input_datetime.climate_away_until
+      unoccupied_hold: 120
+      preheat_cap: input_number.climate_preheat_cap
+      preheat_margin: 1.25
+      fallback_rate: 60
+      store: input_text.climate_desired
+      status: input_text.climate_active_rules
+
+- id: ci_climate_engine_minimal
+  alias: "CI climate_engine: defaults only"
+  use_blueprint:
+    path: climate/climate_engine.yaml
+    input:
+      matrix: matrix_helper.climate_profiles
+      rule_label: climate_rule
+      enabled: input_boolean.climate_rules_enabled
+      away_until: input_datetime.climate_away_until
+      preheat_cap: input_number.climate_preheat_cap
+      store: input_text.climate_desired
+      status: input_text.climate_active_rules
+
+- id: ci_day_type_all
+  alias: "CI day_type: all inputs"
+  use_blueprint:
+    path: household/day_type.yaml
+    input:
+      today: input_select.day_type
+      tomorrow: input_select.day_type_tomorrow
+      calendar: calendar.day_types
+      workday_type: Workday
+      wfh_type: WFH
+      weekend_type: Weekend
+      wfh_days: [tue, fri]
+      weekend_days: [sat, sun]
+      still_home_people:
+        - person.one
+      still_home_time: "08:00:00"
+
+- id: ci_day_type_minimal
+  alias: "CI day_type: defaults only"
+  use_blueprint:
+    path: household/day_type.yaml
+    input:
+      today: input_select.day_type
+      tomorrow: input_select.day_type_tomorrow
+      calendar: calendar.day_types

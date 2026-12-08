@@ -1,0 +1,106 @@
+blueprint:
+  name: Climate rule
+  description: >-
+    One rule for the "Climate engine" automation blueprint: when it applies
+    (conditions + time window) and which matrix row it heats to. Running the
+    script only evaluates the rule and returns it; the engine does the heating.
+
+
+    Give the script the label the engine is set to look for (e.g.
+    "climate_rule") when saving it. Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#climate-rules
+  domain: script
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/script/climate/climate_rule.yaml
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    profile:
+      name: Profile
+      description: >-
+        Row of the engine's matrix to heat to, by label or key (e.g. "Evening").
+        An empty cell leaves that room to lower rules; 0 turns it off.
+      selector:
+        text: {}
+    priority:
+      name: Priority
+      description: Higher wins. Per room, the highest active rule sets the temperature.
+      default: 50
+      selector:
+        number:
+          min: 0
+          max: 1000
+          mode: box
+    from_time:
+      name: Ready by (from)
+      description: >-
+        Start of the window: rooms are at temperature by then (with preheat).
+        From = To means all day.
+      default: "00:00:00"
+      selector:
+        time: {}
+    to_time:
+      name: Until (to)
+      description: End of the window. Before From means it runs past midnight.
+      default: "00:00:00"
+      selector:
+        time: {}
+    conditions:
+      name: Conditions
+      description: >-
+        All must pass for the rule to apply. Empty = always. Use the engine's
+        occupancy setting below for "someone home" instead of repeating it here.
+      default: []
+      selector:
+        condition: {}
+    preheat:
+      name: Preheat
+      description: >-
+        Start heating early so each room reaches its temperature by From, using
+        Better Thermostat's learned heating rate.
+      default: false
+      selector:
+        boolean: {}
+    occupancy:
+      name: Occupancy
+      description: >-
+        Required: only while the engine's occupancy condition passes.
+        Hold: also with nobody home, from (preheat before) From until the
+        engine's unoccupied hold runs out. Always: regardless of occupancy
+        (e.g. heat pump setback).
+      default: required
+      selector:
+        select:
+          options:
+            - label: Required
+              value: required
+            - label: Hold (timed)
+              value: hold
+            - label: Always
+              value: always
+
+mode: parallel
+max: 20
+
+sequence:
+  - variables:
+      active: false
+  - if:
+      - condition: and
+        conditions: !input conditions
+    then:
+      - variables:
+          active: true
+  - variables:
+      result:
+        active: "{{ active }}"
+        name: "{{ state_attr(this.entity_id, 'friendly_name') or this.entity_id }}"
+        entity_id: "{{ this.entity_id }}"
+        profile: !input profile
+        priority: !input priority
+        from: !input from_time
+        to: !input to_time
+        preheat: !input preheat
+        occupancy: !input occupancy
+  - stop: Rule evaluated
+    response_variable: result

@@ -10,6 +10,9 @@ stable and beta Home Assistant releases.
 | [Notify people at home](#notify-people-at-home) | Script: notify the phones of whoever is home, or clear a notification everywhere | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotify%2Fpeople_at_home.yaml) |
 | [Calendar chore task sync](#calendar-chore-task-sync) | Chore task (e.g. bins) from a calendar, on to-do lists + phones, completed everywhere at once | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fhousehold%2Ftask_sync.yaml) |
 | [Appliance finished](#appliance-finished) | Smart plug power says an appliance finished: phones of people home + Google speaker broadcast | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fappliance%2Fappliance_finished.yaml) |
+| [Climate engine](#climate-rules) | Heats rooms from layered rule scripts + a Matrix Helper matrix, with preheat | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclimate%2Fclimate_engine.yaml) |
+| [Climate rule](#climate-rules) | Script: one rule for the climate engine (conditions, window, profile) | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fclimate%2Fclimate_rule.yaml) |
+| [Day type](#day-type) | Today/tomorrow day type (Workday, WFH, Weekend, Holiday...) from weekdays + a calendar | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fhousehold%2Fday_type.yaml) |
 
 ---
 
@@ -116,6 +119,87 @@ Detects a finished run from a smart plug's power sensor:
 Pick thresholds from the plug's history: standby power below **Finished
 below**, mid-cycle pauses shorter than **Finished after**. A restart mid-run
 picks the run back up.
+
+## Climate rules
+
+[`blueprints/automation/climate/climate_engine.yaml`](blueprints/automation/climate/climate_engine.yaml),
+[`blueprints/script/climate/climate_rule.yaml`](blueprints/script/climate/climate_rule.yaml)
+
+Heating as layered rules instead of a fixed weekly schedule.
+
+- **Matrix** ([Matrix Helper](https://github.com/danielmsorensen/ha-matrix-helper)):
+  rows are profiles (Morning, Evening, Office...), columns are **area IDs**,
+  cells are temperatures. Empty cell = no opinion, `0` = off.
+- **Rules**: one script per rule, made from the Climate rule blueprint and
+  given the engine's label (e.g. `climate_rule`) in the save dialog. Each has
+  a profile, priority, a From–To window (From = To is all day), native
+  conditions, preheat and an occupancy mode:
+  - *Required*: only while the engine's occupancy condition passes.
+  - *Hold*: also with nobody home, until the unoccupied hold runs out after
+    From (e.g. warm the house for 17:30 on Mondays).
+  - *Always*: regardless (e.g. a heat pump setback layer).
+- **Engine**: every 5 minutes and when a watched entity changes, runs every
+  labelled script, then per room takes the highest-priority active rule with
+  a value. Rooms nothing sets are turned off. Only changes are sent, so a
+  manual thermostat tweak stays until that room's target changes. Each area's
+  Better Thermostat entities are used if it has any, otherwise all its
+  `climate.` entities.
+
+Preheat: a rule with preheat starts each room early by
+`(target − current) ÷ heating rate × margin`, capped by the preheat cap
+helper. The rate is Better Thermostat's learned `heating_power`, or the
+fallback rate until it has learned one.
+
+**Away until** (date-and-time helper): out for the day and back at 22:00? Set
+it to 22:00. While nobody is home, rules are suppressed and whatever the
+rules want at 22:00 is preheated to be ready then. Someone coming home or the
+time passing ends it.
+
+If a thermostat goes unavailable (e.g. the hub drops), everything is resent
+once it's back. Problems (unknown profile, a labelled script that isn't a
+rule) show as a persistent notification.
+
+### Helpers to create
+
+| Helper | Type | Notes |
+| --- | --- | --- |
+| Enabled switch | Toggle | Off = all rooms off |
+| Away until | Date and time | |
+| Preheat cap | Number (min) | e.g. 180; raise for a heat pump |
+| State store, Active rules | Text | Max length **255** |
+
+### Heat pump
+
+Add a dropdown (e.g. Boiler / Heat pump) and two rows: a setback row (every
+room 2–3 °C below normal, unused rooms lower) and an idle row. Then two
+rules conditioned on Heat pump, occupancy *Always*: setback at the lowest
+priority all day, idle above it when nobody's been home for, say, 12 hours.
+In Boiler mode they don't apply, so unused rooms are off.
+
+The rule scripts log a logbook entry each run. To hide them:
+
+```yaml
+logbook:
+  exclude:
+    entity_globs:
+      - script.climate_rule_*
+```
+
+## Day type
+
+[`blueprints/automation/household/day_type.yaml`](blueprints/automation/household/day_type.yaml)
+
+Sets two dropdown helpers, today and tomorrow, whose options are the day
+types (e.g. Workday, WFH, Weekend, Holiday). For each day:
+
+1. An event in the calendar titled with an option (any case) wins. Use a
+   Local Calendar: a week-long "Holiday" event, or "WFH" for an odd day.
+2. Otherwise the weekday defaults: WFH days, weekend days, else workday.
+
+Today is set at midnight (and when a calendar event starts), then is yours to
+change by hand until midnight. Tomorrow is refreshed hourly. Optionally, if
+one of the listed people is still home at the check time on a workday, today
+becomes WFH.
 
 ## Updating
 
