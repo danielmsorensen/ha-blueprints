@@ -122,7 +122,8 @@ triggers:
   - trigger: time_pattern
     minutes: /5
     id: tick
-  - trigger: homeassistant_started
+  - trigger: homeassistant
+    event: start
     id: resend
   - trigger: state
     entity_id: !input enabled

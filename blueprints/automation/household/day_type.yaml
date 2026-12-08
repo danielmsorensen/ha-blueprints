@@ -121,7 +121,8 @@ triggers:
     entity_id: !input calendar
     to: "on"
     id: both
-  - trigger: homeassistant_started
+  - trigger: homeassistant
+    event: start
     id: tomorrow
   - trigger: time_pattern
     minutes: 7
