@@ -334,7 +334,7 @@ actions:
     target:
       entity_id: "{{ status }}"
     data:
-      value: "{{ (plan.active | join(', ') or 'None')[:255] }}"
+      value: "{{ (plan.active | join(', ') or 'No active rules')[:255] }}"
 
   - variables:
       errors: >-
