@@ -321,7 +321,7 @@ actions:
                 {%- set ns = namespace(tags=[]) -%}
                 {%- for p in [person_a, person_b] -%}
                   {%- set t = key ~ '_' ~ (p | replace('person.', '')) -%}
-                  {%- set ns.tags = ns.tags + [t, t ~ '_alert', t ~ '_eta'] -%}
+                  {%- set ns.tags = ns.tags + [t, t ~ '_alert', t ~ '_eta', t ~ '_map'] -%}
                 {%- endfor -%}
                 {{ ns.tags }}
               sequence:
@@ -358,6 +358,7 @@ actions:
               tag: "{{ key ~ '_' ~ slug }}"
               alert_tag: "{{ tag ~ '_alert' }}"
               eta_tag: "{{ tag ~ '_eta' }}"
+              map_tag: "{{ tag ~ '_map' }}"
               ring_buttons: >-
                 {{ [{'action': alert_tag ~ '_OMW', 'title': omw_label},
                     {'action': alert_tag ~ '_SEEN', 'title': seen_label}] }}
@@ -422,6 +423,7 @@ actions:
               nearby_done: false
               almost_acked: false
               arrival_sent: false
+              map_sent: false
               # Android rings "almost here" in the live view itself while this is true.
               ring_live: false
           - repeat:
@@ -474,7 +476,11 @@ actions:
                             {%- else -%}older
                             {%- endif -%}
                           {%- elif t.event.event_type == 'mobile_app_notification_action' -%}
-                            {{- 'stop' if t.event.data.get('action') == stop_action else 'other' -}}
+                            {#- A ring button counts at once: the ring script's done event
+                                follows within ms, while this run is still busy. -#}
+                            {%- set a = t.event.data.get('action') -%}
+                            {{- 'stop' if a == stop_action
+                                else 'acked' if a in ring_buttons | map(attribute='action') | list else 'other' -}}
                           {%- elif t.event.event_type == 'ring_until_acknowledged_done' -%}
                             {{- 'acked' if t.event.data.get('tag') in [alert_tag, tag]
                                  and t.event.data.get('result') in ['action', 'cleared'] else 'other' -}}
@@ -482,9 +488,10 @@ actions:
                           {%- endif -%}
                         almost_acked: "{{ almost_acked or wake == 'acked' }}"
                         live_ring_done: >-
-                          {{ wait.trigger is not none and wait.trigger.event is defined
-                             and wait.trigger.event.event_type == 'ring_until_acknowledged_done'
-                             and wait.trigger.event.data.get('tag') == tag }}
+                          {{ ring_live and (wake == 'acked'
+                             or (wait.trigger is not none and wait.trigger.event is defined
+                                 and wait.trigger.event.event_type == 'ring_until_acknowledged_done'
+                                 and wait.trigger.event.data.get('tag') == tag)) }}
                         ring_live: "{{ ring_live and not live_ring_done }}"
                         # A ringing live view ended: put the normal live view back now.
                         force_live: "{{ live_ring_done }}"
@@ -748,7 +755,8 @@ actions:
                         nearby_message: >-
                           {{ '~' ~ eta_ts | timestamp_custom('%H:%M') if eta_ts is not none
                              else 'Nearly here' }}
-                    # Android: the live view itself rings, with the buttons and map image.
+                    # Android: the live view itself rings, with the buttons. An image
+                    # would stop Android pinning it, so the map goes separately.
                     - if:
                         - condition: template
                           value_template: "{{ 'android' in receiver_os }}"
@@ -768,7 +776,6 @@ actions:
                               final_message: "{{ live_message }}"
                               buttons: "{{ ring_buttons }}"
                               data: "{{ ring_live_data }}"
-                              data_android: "{{ map_android }}"
                               event_data:
                                 key: "{{ key }}"
                                 traveller: "{{ traveller }}"
@@ -776,6 +783,24 @@ actions:
                                 stage: almost
                         - variables:
                             ring_live: true
+                        - if:
+                            - condition: template
+                              value_template: "{{ map_android | count > 0 }}"
+                          then:
+                            - action: "{{ notify_script }}"
+                              continue_on_error: true
+                              data:
+                                people: "{{ ring_people }}"
+                                only_home: false
+                                platform: android
+                                tag: "{{ map_tag }}"
+                                title: "{{ traveller_name }}"
+                                message: "{{ nearby_message }}"
+                                data: >-
+                                  {{ dict(map_android, channel=live_channel, url=tap_url,
+                                          clickAction=tap_url, **quiet) }}
+                            - variables:
+                                map_sent: true
                     # iOS: Live Activities can't have buttons, so a separate alert with the map.
                     - if:
                         - condition: template
@@ -946,6 +971,17 @@ actions:
                   platform: ios
                   clear: true
                   tag: "{{ eta_tag }}"
+          - if:
+              - condition: template
+                value_template: "{{ map_sent }}"
+            then:
+              - action: "{{ notify_script }}"
+                continue_on_error: true
+                data:
+                  people: "{{ ring_people }}"
+                  platform: android
+                  clear: true
+                  tag: "{{ map_tag }}"
 
       # Tell the traveller how the receiver answered a ringing alert.
       - conditions:

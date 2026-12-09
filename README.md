@@ -200,8 +200,9 @@ a live view of the journey:
   18:46 (+4 min)" notification.
 - **Almost here** (ETA 5 min or less, or within 2 km): rings until answered
   (every 30 s, up to 5 min), with buttons **On my way** and **Seen**.
-  - Android: the live view itself rings, staying pinned at the top, with a
-    Static Maps image if a key is set. Answer with the buttons.
+  - Android: the live view itself rings, staying pinned at the top. Answer
+    with the buttons. With a Static Maps key, a quiet notification with the
+    map image comes too (Android won't pin a notification with an image).
   - iPhone: a separate notification with an interactive map (Live Activities
     can't have buttons). Answer with the buttons.
 - **Arrived** (same zone, within 200 m, or ETA under 1 min): the live view
