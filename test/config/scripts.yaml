@@ -30,3 +30,29 @@ ring_until_acknowledged_defaults:
     path: notify/ring_until_acknowledged.yaml
     input:
       notify_script: script.notify_people_at_home
+
+climate_rule_wfh_office:
+  alias: "CI climate_rule: all inputs"
+  use_blueprint:
+    path: climate/climate_rule.yaml
+    input:
+      profile: Office
+      priority: 40
+      from_time: "09:00:00"
+      to_time: "17:00:00"
+      conditions:
+        - condition: state
+          entity_id: input_select.day_type
+          state: WFH
+        - condition: state
+          entity_id: person.one
+          state: home
+      preheat: true
+      occupancy: required
+
+climate_rule_defaults:
+  alias: "CI climate_rule: defaults only"
+  use_blueprint:
+    path: climate/climate_rule.yaml
+    input:
+      profile: Night

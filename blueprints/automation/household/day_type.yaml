@@ -1,0 +1,194 @@
+blueprint:
+  name: Day type
+  description: >-
+    Keeps "today" and "tomorrow" day-type selects (e.g. Workday, WFH, Weekend,
+    Holiday) up to date for other automations to use. An event in the calendar
+    whose title is one of the select's options sets that day's type (any
+    length, e.g. a week titled "Holiday"); otherwise the weekday defaults
+    apply. Today is set at midnight and can then be changed by hand for the
+    rest of the day. Optionally, if someone is still home at a set time on a
+    workday, today becomes a WFH day.
+
+
+    Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#day-type
+  domain: automation
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/automation/household/day_type.yaml
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    today:
+      name: Today select
+      description: Dropdown helper whose options are the day types.
+      selector:
+        entity:
+          domain: input_select
+    tomorrow:
+      name: Tomorrow select
+      description: Dropdown helper with the same options. Set by this automation only.
+      selector:
+        entity:
+          domain: input_select
+    calendar:
+      name: Calendar
+      description: Events titled with a day type (e.g. "Holiday", "WFH") override the defaults.
+      selector:
+        entity:
+          domain: calendar
+    workday_type:
+      name: Workday type
+      default: Workday
+      selector:
+        text: {}
+    wfh_type:
+      name: WFH type
+      default: WFH
+      selector:
+        text: {}
+    weekend_type:
+      name: Weekend type
+      default: Weekend
+      selector:
+        text: {}
+    wfh_days:
+      name: WFH days
+      description: Weekdays that default to the WFH type.
+      default: [tue, fri]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+    weekend_days:
+      name: Weekend days
+      default: [sat, sun]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+    still_home_people:
+      name: Still home → WFH
+      description: >-
+        If any of these people is home at the time below on a workday, today
+        becomes the WFH type. Empty = off.
+      default: []
+      selector:
+        entity:
+          domain: person
+          multiple: true
+    still_home_time:
+      name: Still home check time
+      default: "08:00:00"
+      selector:
+        time: {}
+
+mode: queued
+max: 3
+
+triggers:
+  - trigger: time
+    at: "00:00:00"
+    id: both
+  - trigger: state
+    entity_id: !input calendar
+    to: "on"
+    id: both
+  - trigger: homeassistant
+    event: start
+    id: tomorrow
+  - trigger: time_pattern
+    minutes: 7
+    id: tomorrow
+  - trigger: time
+    at: !input still_home_time
+    id: still_home
+
+variables:
+  today: !input today
+  tomorrow: !input tomorrow
+  calendar: !input calendar
+  workday_type: !input workday_type
+  wfh_type: !input wfh_type
+  weekend_type: !input weekend_type
+  wfh_days: !input wfh_days
+  weekend_days: !input weekend_days
+  people: !input still_home_people
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: still_home
+        sequence:
+          - condition: template
+            value_template: >-
+              {{ is_state(today, workday_type)
+                 and people | select('is_state', 'home') | list | count > 0 }}
+          - action: input_select.select_option
+            target:
+              entity_id: "{{ today }}"
+            data:
+              option: "{{ wfh_type }}"
+    default:
+      - repeat:
+          for_each: "{{ [0, 1] if trigger.id == 'both' else [1] }}"
+          sequence:
+            - variables:
+                start: "{{ (today_at('00:00') + timedelta(days=repeat.item)).isoformat() }}"
+                end: "{{ (today_at('00:00') + timedelta(days=repeat.item + 1)).isoformat() }}"
+                target: "{{ today if repeat.item == 0 else tomorrow }}"
+                events: null
+            - action: calendar.get_events
+              continue_on_error: true
+              target:
+                entity_id: "{{ calendar }}"
+              data:
+                start_date_time: "{{ start }}"
+                end_date_time: "{{ end }}"
+              response_variable: events
+            - variables:
+                option: >-
+                  {% set opts = state_attr(target, 'options') or [] %}
+                  {% set titles = (events or {}).get(calendar, {}).get('events', [])
+                     | map(attribute='summary') | map('trim') | map('lower') | list %}
+                  {% set ns = namespace(o=none) %}
+                  {% for o in opts if ns.o is none and o | lower in titles %}
+                    {% set ns.o = o %}
+                  {% endfor %}
+                  {% set wd = as_datetime(start).strftime('%a') | lower %}
+                  {{ ns.o or (wfh_type if wd in wfh_days
+                     else weekend_type if wd in weekend_days else workday_type) }}
+            - action: input_select.select_option
+              continue_on_error: true
+              target:
+                entity_id: "{{ target }}"
+              data:
+                option: "{{ option }}"
