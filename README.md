@@ -11,6 +11,7 @@ stable and beta Home Assistant releases.
 | [Ring until acknowledged](#ring-until-acknowledged) | Script: alarm-style notification, re-sent until someone presses a button | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotify%2Fring_until_acknowledged.yaml) |
 | [Calendar chore task sync](#calendar-chore-task-sync) | Chore task (e.g. bins) from a calendar, on to-do lists + phones, completed everywhere at once | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fhousehold%2Ftask_sync.yaml) |
 | [Appliance finished](#appliance-finished) | Smart plug power says an appliance finished: phones of people home + Google speaker broadcast | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fappliance%2Fappliance_finished.yaml) |
+| [Journey tracker](#journey-tracker) | Live view of a journey to you (countdown, progress, ETA), re-alerts, ringing "almost here" / "arrived" | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ftravel%2Fjourney_tracker.yaml) |
 
 ---
 
@@ -176,6 +177,105 @@ Detects a finished run from a smart plug's power sensor:
 Pick thresholds from the plug's history: standby power below **Finished
 below**, mid-cycle pauses shorter than **Finished after**. A restart mid-run
 picks the run back up.
+
+## Journey tracker
+
+[`blueprints/automation/travel/journey_tracker.yaml`](blueprints/automation/travel/journey_tracker.yaml)
+
+For two people. When one sets off towards the other, the other's phones show
+a live view of the journey:
+
+- Android Live Update / iOS Live Activity: "Dan → you", "Arrives ~18:42 ·
+  23.4 km", a countdown to the ETA, a progress bar, and the ETA in the status
+  bar chip. A **Stop** button on Android. Tapping opens a dashboard.
+- Updates are quiet. The ETA is refreshed when the traveller's location
+  changes (at most every 2 min, at least every 5 min).
+- The ETA moving 3 min or more from the last alerted one alerts again (at
+  most every 10 min). Android: the live view vibrates. iOS: a separate "ETA now
+  18:46 (+4 min)" notification.
+- **Almost here** (ETA 5 min or less, or within 2 km): rings until answered,
+  with a map (iOS: interactive map; Android: a Static Maps image if a key is
+  set). Buttons **On my way** and **Seen**; an Android swipe counts as Seen.
+- **Arrived** (same zone, within 200 m, or ETA under 1 min): the live view
+  ends. It rings again only if "almost here" wasn't answered; otherwise it's
+  one loud notification.
+- The traveller gets the answer: "Ning is coming", "Ning has seen you're
+  nearly here", or after 5 min "Ning hasn't seen it" (sent with `car_ui`
+  for Android Auto).
+- Gives up after 2 h. A new start for the same traveller replaces the
+  running one.
+
+### Starting
+
+- **Automatically**: when the traveller leaves all of their trigger zones
+  (e.g. work), within the time window and days. Skipped if the ETA is 9 min or
+  less (already close).
+- **By hand**: fire `journey_tracker_start` with the traveller, from anywhere.
+  For example a script per person, for a dashboard button:
+
+  ```yaml
+  track_ning:
+    alias: Track Ning
+    sequence:
+      - event: journey_tracker_start
+        event_data:
+          traveller: person.ning
+  ```
+
+If the two are already together, it ends without notifying.
+
+### Requirements
+
+- Home Assistant 2026.7 or later.
+- The HA Companion app: Android (Live Updates need Android 16), iOS 2026.12.0
+  or later on iOS 27 (Live Activities).
+- A travel-time sensor for each direction, from one person to the other (e.g.
+  Google Maps Travel Time with origin `person.dan`, destination
+  `person.ning`). Turn its polling off: the blueprint refreshes it.
+- Scripts made from [Notify people at home](#notify-people-at-home) and
+  [Ring until acknowledged](#ring-until-acknowledged).
+
+### Inputs
+
+| Input | Example / default | Notes |
+| --- | --- | --- |
+| Person A / Person B | `person.dan` / `person.ning` | |
+| Trigger zones (A / B) | `zone.dan_work` / `zone.ning_work` | Empty = manual only |
+| Travel time A → B / B → A | `sensor.dan_to_ning` / `sensor.ning_to_dan` | |
+| Notify script / Ring script | `script.notify_people_at_home` / `script.ring_until_acknowledged` | |
+| After / Before / Days | `15:00` / `23:59` / Mon–Fri | Automatic starts only |
+| Minimum travel time | 9 min | |
+| ETA change to show / Re-alert at most every | 3 / 10 min | |
+| Almost here at ETA / within | 5 min / 2 km | Straight line |
+| Arrived below ETA / within | 1 min / 0.2 km | |
+| Refresh at most / at least every | 2 / 5 min | |
+| Give up after | 120 min | |
+| Ask for a location at the start | on | |
+| Key | `journey` | Tag prefix, unique per automation |
+| Open when tapped | `/dashboard-home/people` | |
+| Android channels | `Journeys` / `Journey alarm` | Live view / ringing |
+| iOS sound | `default` | Ringing |
+| Static Maps API key | | Android map image |
+| Button labels, replies | `On my way`, `Seen`, `{{ receiver }} is coming`, ... | Replies are templates with `receiver` and `traveller` names |
+| Debug copy to | `person.dan` | Gets everything the receiver gets |
+
+Distances are in HA's unit system (km for metric).
+
+### Phone setup
+
+- **Android**: after the first ring, set the "Journey alarm" channel's sound
+  (Settings → Apps → Home Assistant → Notifications). Turn off Notification
+  cooldown (Settings → Notifications), or repeated rings get quieter.
+- **iOS**: import a sound of 25 s or less into the app and set it as the iOS
+  sound. Long-press (or set "show actions on tap") to reach the buttons.
+- **Static Maps key**: a Google Cloud key restricted to the Maps Static API.
+
+### Limits
+
+- iOS Live Activities can't have buttons yet: Stop is Android only.
+- iOS doesn't report a swipe, so iPhones answer the ringing with buttons only.
+- A Home Assistant restart drops a running journey; on start-up its live
+  view is cleared.
 
 ## Updating
 
