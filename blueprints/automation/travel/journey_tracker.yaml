@@ -581,8 +581,9 @@ actions:
                       {{ not nearby_done and (dist <= nearby_km | float
                          or (eta_min is not none and eta_min <= nearby_eta | float)) }}
                     alerted_eta_ts: "{{ first_eta_ts if alerted_eta_ts is none else alerted_eta_ts }}"
+                    # None after "almost here": that alert already said it.
                     realert: >-
-                      {{ exit_reason == '' and refreshed and iteration > 0 and not nearby and not ring_live
+                      {{ exit_reason == '' and refreshed and iteration > 0 and not nearby and not nearby_done
                          and eta_ts is not none and alerted_eta_ts is not none
                          and (eta_ts - alerted_eta_ts) | abs >= eta_change | float * 60
                          and now().timestamp() - last_alert_ts >= realert_gap | float * 60 }}

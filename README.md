@@ -27,7 +27,7 @@ assigned to each person (**Settings → People**), so there's nothing to map.
 
 | Input | Default | Notes |
 | --- | --- | --- |
-| Persistent | on | Android: can't be swiped away. iOS: time-sensitive (breaks through Focus) |
+| Persistent | on | Android: ongoing (Android 14+ still lets you swipe it when unlocked). iOS: time-sensitive (breaks through Focus) |
 | Show on Android Auto | off | Adds `car_ui`. The HA app must be in the Android Auto launcher |
 | iOS critical alert | off | Loud, ignores silent mode. Reportedly the only way onto CarPlay |
 | Android channel | Household tasks | Tune sound/vibration per channel on the phone |
@@ -196,7 +196,7 @@ a live view of the journey:
 - Updates are quiet. The ETA is refreshed when the traveller's location
   changes (at most every 2 min, at least every 5 min).
 - The ETA moving 3 min or more from the last alerted one alerts again (at
-  most every 10 min). Android: the live view vibrates. iOS: a separate "ETA now
+  most every 10 min, none after "almost here"). Android: the live view vibrates. iOS: a separate "ETA now
   18:46 (+4 min)" notification.
 - **Almost here** (ETA 5 min or less, or within 2 km): rings until answered
   (every 30 s, up to 5 min), with buttons **On my way** and **Seen**.
@@ -282,8 +282,9 @@ Distances are in HA's unit system (km for metric).
 ### Limits
 
 - iOS Live Activities can't have buttons yet: Stop is Android only.
-- Answer the ringing with the buttons: the Android live view can't be swiped,
-  and iOS doesn't report a swipe.
+- Android 14+ lets you swipe the ringing live view away; that counts as
+  Seen and the live view comes back. iOS doesn't report a swipe: use the
+  buttons.
 - While Android's live view rings, its countdown/progress isn't refreshed
   (the ring re-sends the same view).
 - A Home Assistant restart drops a running journey; on start-up its live
