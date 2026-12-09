@@ -214,6 +214,9 @@ a live view of the journey:
 - The traveller gets the answer: "Ning is coming", "Ning has seen you're
   nearly here", or after 5 min "Ning hasn't seen it" (sent with `car_ui`
   for Android Auto).
+- **On my way** stays available after Seen or no answer, until pressed once:
+  Android's live view gets it next to Stop; the arrival notification, and
+  iPhone's "almost here" one, stay (quiet) with it until pressed or swiped.
 - Gives up after 2 h. A new start for the same traveller replaces the
   running one.
 
