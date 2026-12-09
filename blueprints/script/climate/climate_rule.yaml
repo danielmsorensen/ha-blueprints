@@ -15,11 +15,23 @@ blueprint:
   homeassistant:
     min_version: 2025.4.0
   input:
-    profile:
+    profile_row:
       name: Profile
       description: >-
-        Row of the engine's matrix to heat to, by label or key (e.g. "Evening").
+        Row of the engine's matrix to heat to, picked from its row entities
+        (Matrix Helper option "Row entities"). Wins over the label below.
         An empty cell leaves that room to lower rules; 0 turns it off.
+      default: ""
+      selector:
+        entity:
+          filter:
+            integration: matrix_helper
+            domain: sensor
+    profile:
+      name: Profile label
+      description: >-
+        Without a row picked above: the row by label or key (e.g. "Evening").
+      default: ""
       selector:
         text: {}
     priority:
@@ -85,6 +97,8 @@ max: 20
 sequence:
   - variables:
       active: false
+      profile_row: !input profile_row
+      profile_label: !input profile
   - if:
       - condition: and
         conditions: !input conditions
@@ -96,7 +110,8 @@ sequence:
         active: "{{ active }}"
         name: "{{ state_attr(this.entity_id, 'friendly_name') or this.entity_id }}"
         entity_id: "{{ this.entity_id }}"
-        profile: !input profile
+        # A row entity's state is its row label.
+        profile: "{{ states(profile_row) if profile_row else profile_label }}"
         priority: !input priority
         from: !input from_time
         to: !input to_time
