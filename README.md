@@ -257,7 +257,7 @@ If the two are already together, it ends without notifying.
 | iOS sound | `default` | Ringing |
 | Static Maps API key | | Android map image |
 | Button labels, replies | `On my way`, `Seen`, `{{ receiver }} is coming`, ... | Replies are templates with `receiver` and `traveller` names |
-| Debug copy to | `person.dan` | Gets everything the receiver gets |
+| Debug copy to | `person.dan` | Gets the live view, plus a plain copy of alerts (no ringing, no buttons). Never the traveller |
 
 Distances are in HA's unit system (km for metric).
 
@@ -276,6 +276,8 @@ Distances are in HA's unit system (km for metric).
 - iOS doesn't report a swipe, so iPhones answer the ringing with buttons only.
 - A Home Assistant restart drops a running journey; on start-up its live
   view is cleared.
+- Reloading or re-importing the automation mid-journey drops it without
+  clearing; press Stop or swipe away what's left.
 
 ## Updating
 

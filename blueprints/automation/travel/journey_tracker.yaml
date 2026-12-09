@@ -365,18 +365,13 @@ actions:
               eta_sensor: "{{ eta_a_to_b if traveller == person_a else eta_b_to_a }}"
               traveller_name: "{{ state_attr(traveller, 'friendly_name') or slug }}"
               receiver_name: "{{ state_attr(receiver, 'friendly_name') or receiver }}"
-              recipients: "{{ ([receiver] + debug_people) | unique | list }}"
+              # Live view: receiver + debug copies, never the traveller.
+              recipients: "{{ ([receiver] + debug_people) | unique | reject('eq', traveller) | list }}"
+              # Only the receiver rings (and can answer); debug people get a plain copy.
+              ring_people: "{{ [receiver] }}"
+              debug_copy: "{{ debug_people | reject('in', [receiver, traveller]) | list }}"
               journey_id: "{{ context.id }}"
               start_ts: "{{ now().timestamp() }}"
-          # Replace this traveller's running journey, if any.
-          - event: journey_tracker_stop
-            event_data:
-              key: "{{ key }}"
-              traveller: "{{ traveller }}"
-              journey_id: "{{ journey_id }}"
-          - event: ring_until_acknowledged_cancel
-            event_data:
-              tag: "{{ alert_tag }}"
           - if:
               - condition: template
                 value_template: "{{ request_location }}"
@@ -419,6 +414,8 @@ actions:
           - repeat:
               until: "{{ exit_reason != '' }}"
               sequence:
+                - variables:
+                    refreshed: false
                 - if:
                     - condition: template
                       value_template: "{{ iteration > 0 }}"
@@ -443,8 +440,10 @@ actions:
                           {%- if not t -%}timeout
                           {%- elif t.event is not defined -%}{{ 'location' if t.entity_id == traveller else 'other' }}
                           {%- elif t.event.event_type == 'journey_tracker_stop' -%}
+                            {#- Only a newer journey for this traveller replaces this one. -#}
                             {{- 'replaced' if t.event.data.get('key') == key and t.event.data.get('traveller') == traveller
-                                 and t.event.data.get('journey_id') != journey_id else 'other' -}}
+                                 and t.event.data.get('journey_id') != journey_id
+                                 and (t.event.data.get('start_ts') or 0) | float > start_ts | float else 'other' -}}
                           {%- elif t.event.event_type == 'mobile_app_notification_action' -%}
                             {{- 'stop' if t.event.data.get('action') == stop_action else 'other' -}}
                           {%- elif t.event.event_type == 'ring_until_acknowledged_done' -%}
@@ -480,226 +479,291 @@ actions:
                           {{ (now().timestamp() + new_eta * 60) | round(0)
                              if new_eta is not none else eta_ts }}
                         last_refresh_ts: "{{ now().timestamp() }}"
+                        refreshed: true
                         first_eta_ts: "{{ eta_ts if first_eta_ts is none else first_eta_ts }}"
                         exit_reason: >-
                           {{ 'not_needed' if iteration == 0 and is_auto
                              and (eta_min is none or eta_min <= min_eta | float) else '' }}
-                    # Distance in km (HA unit system); 9999 without coordinates.
-                    - variables:
-                        dist: >-
-                          {%- set d = distance(traveller, receiver) -%}
-                          {{ d if d is not none else 9999 }}
-                        arrived: >-
-                          {%- set st = states(traveller) -%}
-                          {{ (st == states(receiver) and st not in ['not_home', 'unknown', 'unavailable'])
-                             or dist <= arrived_km | float
-                             or (eta_min is not none and eta_min < arrived_eta | float) }}
-                        nearby: >-
-                          {{ not nearby_done and (dist <= nearby_km | float
-                             or (eta_min is not none and eta_min <= nearby_eta | float)) }}
-                        alerted_eta_ts: "{{ first_eta_ts if alerted_eta_ts is none else alerted_eta_ts }}"
-                        realert: >-
-                          {{ exit_reason == '' and iteration > 0 and not nearby
-                             and eta_ts is not none and alerted_eta_ts is not none
-                             and (eta_ts - alerted_eta_ts) | abs >= eta_change | float * 60
-                             and now().timestamp() - last_alert_ts >= realert_gap | float * 60 }}
-                        alarm_data: >-
-                          {{ {'channel': alarm_channel, 'importance': 'high', 'priority': 'high', 'ttl': 0,
-                              'vibrationPattern': '0,800,400,800,400,800,400,800', 'group': 'journey',
-                              'persistent': false, 'url': tap_url, 'clickAction': tap_url,
-                              'push': {'interruption-level': 'time-sensitive', 'sound': ios_sound}} }}
-                    # Decision point "arrived" (Task 5 rings here).
+                    # Replace this traveller's older journey. Re-sent on every
+                    # refresh, so an older run that missed it still stops.
                     - if:
                         - condition: template
-                          value_template: "{{ exit_reason == '' and arrived }}"
+                          value_template: "{{ exit_reason == '' }}"
                       then:
-                        - variables:
-                            exit_reason: arrived
-                        # Already together at the start: end quietly.
+                        - event: journey_tracker_stop
+                          event_data:
+                            key: "{{ key }}"
+                            traveller: "{{ traveller }}"
+                            journey_id: "{{ journey_id }}"
+                            start_ts: "{{ start_ts }}"
                         - if:
                             - condition: template
-                              value_template: "{{ iteration > 0 }}"
+                              value_template: "{{ iteration == 0 }}"
                           then:
+                            - event: ring_until_acknowledged_cancel
+                              event_data:
+                                tag: "{{ alert_tag }}"
                             - action: "{{ notify_script }}"
                               continue_on_error: true
                               data:
                                 people: "{{ recipients }}"
                                 clear: true
-                                tag: "{{ tag }}"
+                                tag: "{{ alert_tag }}"
+                # Arrival / nearby on every wake (e.g. entering a zone), not only on refreshes.
+                # Distance in km (HA unit system); 9999 without coordinates.
+                - variables:
+                    dist: >-
+                      {%- set d = distance(traveller, receiver) -%}
+                      {{ d if d is not none else 9999 }}
+                    arrived: >-
+                      {%- set st = states(traveller) -%}
+                      {{ (st == states(receiver) and st not in ['not_home', 'unknown', 'unavailable'])
+                         or dist <= arrived_km | float
+                         or (eta_min is not none and eta_min < arrived_eta | float) }}
+                    nearby: >-
+                      {{ not nearby_done and (dist <= nearby_km | float
+                         or (eta_min is not none and eta_min <= nearby_eta | float)) }}
+                    alerted_eta_ts: "{{ first_eta_ts if alerted_eta_ts is none else alerted_eta_ts }}"
+                    realert: >-
+                      {{ exit_reason == '' and refreshed and iteration > 0 and not nearby
+                         and eta_ts is not none and alerted_eta_ts is not none
+                         and (eta_ts - alerted_eta_ts) | abs >= eta_change | float * 60
+                         and now().timestamp() - last_alert_ts >= realert_gap | float * 60 }}
+                    alarm_data: >-
+                      {{ {'channel': alarm_channel, 'importance': 'high', 'priority': 'high', 'ttl': 0,
+                          'vibrationPattern': '0,800,400,800,400,800,400,800', 'group': 'journey',
+                          'persistent': false, 'url': tap_url, 'clickAction': tap_url,
+                          'push': {'interruption-level': 'time-sensitive', 'sound': ios_sound}} }}
+                # Decision point "arrived" (Task 5 rings here).
+                - if:
+                    - condition: template
+                      value_template: "{{ exit_reason == '' and arrived }}"
+                  then:
+                    - variables:
+                        exit_reason: arrived
+                    # Already together at the start: end quietly.
+                    - if:
+                        - condition: template
+                          value_template: "{{ iteration > 0 }}"
+                      then:
+                        - if:
+                            - condition: template
+                              value_template: "{{ almost_acked }}"
+                          then:
+                            - action: "{{ notify_script }}"
+                              continue_on_error: true
+                              data:
+                                people: "{{ recipients }}"
+                                only_home: false
+                                tag: "{{ alert_tag }}"
+                                title: "{{ traveller_name }} has arrived"
+                                message: "{{ now().strftime('%H:%M') }}"
+                                data: "{{ alarm_data }}"
+                          else:
+                            # Replaces a still-ringing "almost here".
+                            - event: ring_until_acknowledged_cancel
+                              event_data:
+                                tag: "{{ alert_tag }}"
+                            - action: script.turn_on
+                              continue_on_error: true
+                              target:
+                                entity_id: "{{ ring_script }}"
+                              data:
+                                variables:
+                                  people: "{{ ring_people }}"
+                                  tag: "{{ alert_tag }}"
+                                  title: "{{ traveller_name }} has arrived"
+                                  message: "{{ now().strftime('%H:%M') }}"
+                                  buttons: "{{ ring_buttons }}"
+                                  data: "{{ alarm_data }}"
+                                  event_data:
+                                    key: "{{ key }}"
+                                    traveller: "{{ traveller }}"
+                                    receiver: "{{ receiver }}"
+                                    stage: arrived
                             - if:
                                 - condition: template
-                                  value_template: "{{ almost_acked }}"
+                                  value_template: "{{ debug_copy | count > 0 }}"
                               then:
                                 - action: "{{ notify_script }}"
                                   continue_on_error: true
                                   data:
-                                    people: "{{ recipients }}"
+                                    people: "{{ debug_copy }}"
                                     only_home: false
-                                    tag: "{{ alert_tag }}"
+                                    tag: "{{ alert_tag ~ '_debug' }}"
                                     title: "{{ traveller_name }} has arrived"
-                                    message: "{{ now().strftime('%H:%M') }}"
+                                    message: "{{ now().strftime('%H:%M') }} (copy)"
                                     data: "{{ alarm_data }}"
-                              else:
-                                # Replaces a still-ringing "almost here".
-                                - event: ring_until_acknowledged_cancel
-                                  event_data:
-                                    tag: "{{ alert_tag }}"
-                                - action: script.turn_on
-                                  continue_on_error: true
-                                  target:
-                                    entity_id: "{{ ring_script }}"
-                                  data:
-                                    variables:
-                                      people: "{{ recipients }}"
-                                      tag: "{{ alert_tag }}"
-                                      title: "{{ traveller_name }} has arrived"
-                                      message: "{{ now().strftime('%H:%M') }}"
-                                      buttons: "{{ ring_buttons }}"
-                                      data: "{{ alarm_data }}"
-                                      event_data:
-                                        key: "{{ key }}"
-                                        traveller: "{{ traveller }}"
-                                        receiver: "{{ receiver }}"
-                                        stage: arrived
-                    # Decision point "nearby fired" (Task 5 rings here).
+                # Decision point "nearby fired" (Task 5 rings here).
+                - if:
+                    - condition: template
+                      value_template: "{{ exit_reason == '' and nearby }}"
+                  then:
+                    - variables:
+                        nearby_done: true
+                        t_lat: "{{ state_attr(traveller, 'latitude') }}"
+                        t_lon: "{{ state_attr(traveller, 'longitude') }}"
+                        r_lat: "{{ state_attr(receiver, 'latitude') }}"
+                        r_lon: "{{ state_attr(receiver, 'longitude') }}"
+                        has_coords: "{{ [t_lat, t_lon, r_lat, r_lon] | select('is_number') | list | count == 4 }}"
+                    - action: script.turn_on
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ ring_script }}"
+                      data:
+                        variables:
+                          people: "{{ ring_people }}"
+                          tag: "{{ alert_tag }}"
+                          title: "{{ traveller_name }} is almost here"
+                          message: >-
+                            {{ '~' ~ eta_ts | timestamp_custom('%H:%M') if eta_ts is not none
+                               else 'Nearly here' }}
+                          buttons: "{{ ring_buttons }}"
+                          data: "{{ alarm_data }}"
+                          # Map keys are presence checks: omitted = false.
+                          data_ios: >-
+                            {{ {'action_data': {'latitude': r_lat | string, 'longitude': r_lon | string,
+                                'second_latitude': t_lat | string, 'second_longitude': t_lon | string,
+                                'shows_line_between_points': true, 'shows_traffic': true}}
+                               if has_coords else {} }}
+                          data_android: >-
+                            {{ {'image': 'https://maps.googleapis.com/maps/api/staticmap?size=640x320&scale=2'
+                                ~ '&markers=color:green%7C' ~ t_lat ~ ',' ~ t_lon
+                                ~ '&markers=color:red%7C' ~ r_lat ~ ',' ~ r_lon
+                                ~ '&key=' ~ static_maps_key}
+                               if has_coords and static_maps_key else {} }}
+                          event_data:
+                            key: "{{ key }}"
+                            traveller: "{{ traveller }}"
+                            receiver: "{{ receiver }}"
+                            stage: almost
                     - if:
                         - condition: template
-                          value_template: "{{ exit_reason == '' and nearby }}"
+                          value_template: "{{ debug_copy | count > 0 }}"
                       then:
-                        - variables:
-                            nearby_done: true
-                            t_lat: "{{ state_attr(traveller, 'latitude') }}"
-                            t_lon: "{{ state_attr(traveller, 'longitude') }}"
-                            r_lat: "{{ state_attr(receiver, 'latitude') }}"
-                            r_lon: "{{ state_attr(receiver, 'longitude') }}"
-                            has_coords: "{{ [t_lat, t_lon, r_lat, r_lon] | select('is_number') | list | count == 4 }}"
-                        - action: script.turn_on
+                        - action: "{{ notify_script }}"
                           continue_on_error: true
-                          target:
-                            entity_id: "{{ ring_script }}"
                           data:
-                            variables:
-                              people: "{{ recipients }}"
-                              tag: "{{ alert_tag }}"
-                              title: "{{ traveller_name }} is almost here"
-                              message: >-
-                                {{ '~' ~ eta_ts | timestamp_custom('%H:%M') if eta_ts is not none
-                                   else 'Nearly here' }}
-                              buttons: "{{ ring_buttons }}"
-                              data: "{{ alarm_data }}"
-                              # Map keys are presence checks: omitted = false.
-                              data_ios: >-
-                                {{ {'action_data': {'latitude': r_lat | string, 'longitude': r_lon | string,
-                                    'second_latitude': t_lat | string, 'second_longitude': t_lon | string,
-                                    'shows_line_between_points': true, 'shows_traffic': true}}
-                                   if has_coords else {} }}
-                              data_android: >-
-                                {{ {'image': 'https://maps.googleapis.com/maps/api/staticmap?size=640x320&scale=2'
-                                    ~ '&markers=color:green%7C' ~ t_lat ~ ',' ~ t_lon
-                                    ~ '&markers=color:red%7C' ~ r_lat ~ ',' ~ r_lon
-                                    ~ '&key=' ~ static_maps_key}
-                                   if has_coords and static_maps_key else {} }}
-                              event_data:
-                                key: "{{ key }}"
-                                traveller: "{{ traveller }}"
-                                receiver: "{{ receiver }}"
-                                stage: almost
+                            people: "{{ debug_copy }}"
+                            only_home: false
+                            tag: "{{ alert_tag ~ '_debug' }}"
+                            title: "{{ traveller_name }} is almost here"
+                            message: >-
+                              {{ ('~' ~ eta_ts | timestamp_custom('%H:%M') if eta_ts is not none
+                                  else 'Nearly here') ~ ' (copy)' }}
+                            data: "{{ alarm_data }}"
+                # The live view updates on refreshes only.
+                - if:
+                    - condition: template
+                      value_template: "{{ exit_reason == '' and refreshed }}"
+                  then:
+                    - variables:
+                        live_message: >-
+                          {%- if eta_ts is none -%}ETA updating…
+                          {%- else -%}
+                            Arrives ~{{ eta_ts | timestamp_custom('%H:%M') }}
+                            {%- set dist = state_attr(eta_sensor, 'distance') -%}
+                            {%- if dist %} · {{ dist }}{% endif -%}
+                            {%- set drift = ((eta_ts - first_eta_ts) / 60) | round(0) | int -%}
+                            {%- if drift | abs >= eta_change | float %} · {{ '%+d' | format(drift) }} min{% endif -%}
+                          {%- endif -%}
+                        live_data: >-
+                          {%- set elapsed = now().timestamp() - start_ts -%}
+                          {%- set remaining = [eta_ts - now().timestamp(), 0] | max if eta_ts is not none else none -%}
+                          {%- set progress = 0 if remaining is none
+                               else (100 * elapsed / [elapsed + remaining, 1] | max) | round(0) | int -%}
+                          {%- set d = {'live_update': true, 'sticky': true, 'channel': live_channel,
+                               'notification_icon': 'mdi:car', 'url': tap_url, 'clickAction': tap_url,
+                               'progress': [progress, 100] | min, 'progress_max': 100,
+                               'actions': [{'action': stop_action, 'title': stop_label}]} -%}
+                          {%- if eta_ts is not none -%}
+                            {%- set d = dict(d, chronometer=true, when=eta_ts | int,
+                                 critical_text=eta_ts | timestamp_custom('%H:%M')) -%}
+                          {%- endif -%}
+                          {{ d }}
+                        quiet: "{{ {'alert_once': true, 'silent': true} }}"
                     - if:
                         - condition: template
-                          value_template: "{{ exit_reason == '' }}"
+                          value_template: "{{ realert }}"
                       then:
+                        # Android: a non-quiet update vibrates again.
+                        - action: "{{ notify_script }}"
+                          continue_on_error: true
+                          data:
+                            people: "{{ recipients }}"
+                            only_home: false
+                            platform: android
+                            tag: "{{ tag }}"
+                            title: "{{ traveller_name }} → you"
+                            message: "{{ live_message }}"
+                            data: "{{ live_data }}"
+                        # iOS: Live Activity updates stay quiet; alert separately.
+                        - action: "{{ notify_script }}"
+                          continue_on_error: true
+                          data:
+                            people: "{{ recipients }}"
+                            only_home: false
+                            platform: ios
+                            tag: "{{ tag }}"
+                            title: "{{ traveller_name }} → you"
+                            message: "{{ live_message }}"
+                            data: "{{ dict(live_data, **quiet) }}"
+                        - action: "{{ notify_script }}"
+                          continue_on_error: true
+                          data:
+                            people: "{{ recipients }}"
+                            only_home: false
+                            platform: ios
+                            tag: "{{ eta_tag }}"
+                            title: "{{ traveller_name }} → you"
+                            message: >-
+                              {%- set shift = ((eta_ts - alerted_eta_ts) / 60) | round(0) | int -%}
+                              ETA now {{ eta_ts | timestamp_custom('%H:%M') }} ({{ '%+d' | format(shift) }} min)
+                            data:
+                              url: "{{ tap_url }}"
+                              push:
+                                interruption-level: time-sensitive
                         - variables:
-                            live_message: >-
-                              {%- if eta_ts is none -%}ETA updating…
-                              {%- else -%}
-                                Arrives ~{{ eta_ts | timestamp_custom('%H:%M') }}
-                                {%- set dist = state_attr(eta_sensor, 'distance') -%}
-                                {%- if dist %} · {{ dist }}{% endif -%}
-                                {%- set drift = ((eta_ts - first_eta_ts) / 60) | round(0) | int -%}
-                                {%- if drift | abs >= eta_change | float %} · {{ '%+d' | format(drift) }} min{% endif -%}
-                              {%- endif -%}
-                            live_data: >-
-                              {%- set elapsed = now().timestamp() - start_ts -%}
-                              {%- set remaining = [eta_ts - now().timestamp(), 0] | max if eta_ts is not none else none -%}
-                              {%- set progress = 0 if remaining is none
-                                   else (100 * elapsed / [elapsed + remaining, 1] | max) | round(0) | int -%}
-                              {%- set d = {'live_update': true, 'sticky': true, 'channel': live_channel,
-                                   'notification_icon': 'mdi:car', 'url': tap_url, 'clickAction': tap_url,
-                                   'progress': [progress, 100] | min, 'progress_max': 100,
-                                   'actions': [{'action': stop_action, 'title': stop_label}]} -%}
-                              {%- if eta_ts is not none -%}
-                                {%- set d = dict(d, chronometer=true, when=eta_ts | int,
-                                     critical_text=eta_ts | timestamp_custom('%H:%M')) -%}
-                              {%- endif -%}
-                              {{ d }}
-                            quiet: "{{ {'alert_once': true, 'silent': true} }}"
-                        - if:
-                            - condition: template
-                              value_template: "{{ realert }}"
-                          then:
-                            # Android: a non-quiet update vibrates again.
-                            - action: "{{ notify_script }}"
-                              continue_on_error: true
-                              data:
-                                people: "{{ recipients }}"
-                                only_home: false
-                                platform: android
-                                tag: "{{ tag }}"
-                                title: "{{ traveller_name }} → you"
-                                message: "{{ live_message }}"
-                                data: "{{ live_data }}"
-                            # iOS: Live Activity updates stay quiet; alert separately.
-                            - action: "{{ notify_script }}"
-                              continue_on_error: true
-                              data:
-                                people: "{{ recipients }}"
-                                only_home: false
-                                platform: ios
-                                tag: "{{ tag }}"
-                                title: "{{ traveller_name }} → you"
-                                message: "{{ live_message }}"
-                                data: "{{ dict(live_data, **quiet) }}"
-                            - action: "{{ notify_script }}"
-                              continue_on_error: true
-                              data:
-                                people: "{{ recipients }}"
-                                only_home: false
-                                platform: ios
-                                tag: "{{ eta_tag }}"
-                                title: "{{ traveller_name }} → you"
-                                message: >-
-                                  {%- set shift = ((eta_ts - alerted_eta_ts) / 60) | round(0) | int -%}
-                                  ETA now {{ eta_ts | timestamp_custom('%H:%M') }} ({{ '%+d' | format(shift) }} min)
-                                data:
-                                  url: "{{ tap_url }}"
-                                  push:
-                                    interruption-level: time-sensitive
-                            - variables:
-                                alerted_eta_ts: "{{ eta_ts }}"
-                                last_alert_ts: "{{ now().timestamp() }}"
-                                eta_alerted: true
-                          else:
-                            - action: "{{ notify_script }}"
-                              continue_on_error: true
-                              data:
-                                people: "{{ recipients }}"
-                                only_home: false
-                                tag: "{{ tag }}"
-                                title: "{{ traveller_name }} → you"
-                                message: "{{ live_message }}"
-                                data: "{{ dict(live_data, **quiet) if iteration > 0 else live_data }}"
+                            alerted_eta_ts: "{{ eta_ts }}"
+                            last_alert_ts: "{{ now().timestamp() }}"
+                            eta_alerted: true
+                      else:
+                        - action: "{{ notify_script }}"
+                          continue_on_error: true
+                          data:
+                            people: "{{ recipients }}"
+                            only_home: false
+                            tag: "{{ tag }}"
+                            title: "{{ traveller_name }} → you"
+                            message: "{{ live_message }}"
+                            data: "{{ dict(live_data, **quiet) if iteration > 0 else live_data }}"
                 - variables:
                     iteration: "{{ iteration + 1 }}"
           - if:
               - condition: template
-                value_template: "{{ exit_reason in ['stopped', 'timeout'] }}"
+                value_template: "{{ exit_reason in ['stopped', 'timeout', 'arrived'] }}"
             then:
+              # Arrived at the start also clears a replaced journey's view.
               - action: "{{ notify_script }}"
                 continue_on_error: true
                 data:
                   people: "{{ recipients }}"
                   clear: true
                   tag: "{{ tag }}"
+          # Stop / timeout also end a still-ringing "almost here".
+          - if:
+              - condition: template
+                value_template: "{{ exit_reason in ['stopped', 'timeout'] }}"
+            then:
+              - event: ring_until_acknowledged_cancel
+                event_data:
+                  tag: "{{ alert_tag }}"
+              - action: "{{ notify_script }}"
+                continue_on_error: true
+                data:
+                  people: "{{ recipients }}"
+                  clear: true
+                  tag: "{{ alert_tag }}"
           - if:
               - condition: template
                 value_template: "{{ eta_alerted }}"
