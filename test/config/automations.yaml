@@ -103,6 +103,11 @@
         - fri
       min_eta: 9
       eta_change: 3
+      realert_gap: 10
+      nearby_eta: 5
+      nearby_km: 2
+      arrived_km: 0.2
+      arrived_eta: 1
       refresh_min: 2
       refresh_max: 5
       timeout: 120
@@ -110,6 +115,9 @@
       tap_url: /dashboard-home/people
       live_channel: Journeys
       stop_label: Stop
+      alarm_channel: Journey alarm
+      ios_sound: default
+      static_maps_key: test-key
       debug_people:
         - person.one
 
