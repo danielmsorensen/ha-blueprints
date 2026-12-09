@@ -8,6 +8,7 @@ stable and beta Home Assistant releases.
 | Blueprint | What it does | Import |
 | --- | --- | --- |
 | [Notify people at home](#notify-people-at-home) | Script: notify the phones of whoever is home, or clear a notification everywhere | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotify%2Fpeople_at_home.yaml) |
+| [Ring until acknowledged](#ring-until-acknowledged) | Script: alarm-style notification, re-sent until someone presses a button | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotify%2Fring_until_acknowledged.yaml) |
 | [Calendar chore task sync](#calendar-chore-task-sync) | Chore task (e.g. bins) from a calendar, on to-do lists + phones, completed everywhere at once | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fhousehold%2Ftask_sync.yaml) |
 | [Appliance finished](#appliance-finished) | Smart plug power says an appliance finished: phones of people home + Google speaker broadcast | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fappliance%2Fappliance_finished.yaml) |
 
@@ -47,6 +48,56 @@ Merges are shallow: a key you pass replaces the whole default value.
 
 On iOS, turn on **Settings → Notifications → Announce Notifications** for the
 HA app to have Siri read time-sensitive notifications in CarPlay.
+
+## Ring until acknowledged
+
+[`blueprints/script/notify/ring_until_acknowledged.yaml`](blueprints/script/notify/ring_until_acknowledged.yaml)
+
+A script that sends a notification again every **Ring every** seconds, like an
+alarm, until someone presses one of its buttons, or swipes it away on Android.
+Each re-send plays the phone's notification sound and vibration, so the
+ringer mode is respected: in vibrate mode it only vibrates.
+
+After **Stop ringing after** seconds with no answer, it leaves one quiet
+notification without buttons. Sends go through a
+[Notify people at home](#notify-people-at-home) script, to everyone listed
+whether home or not.
+
+### Inputs (set once on the script)
+
+| Input | Default | Notes |
+| --- | --- | --- |
+| Notify script | | A "Notify people at home" script |
+| Ring every | 30 s | A little longer than the sound |
+| Stop ringing after | 300 s | |
+
+### Fields
+
+- `people`, `tag` (required).
+- `title`, `message`.
+- `buttons`: a list of `{action, title}`.
+- `data`, `data_android`, `data_ios`: passed to the notify script, e.g. a
+  channel or sound.
+- `final_message`: left behind after a timeout.
+- `event_data`: copied into the done event.
+
+### Results
+
+Called with `response_variable`, it returns:
+
+```yaml
+result: action    # or cleared (Android swipe), cancelled, timeout
+action: ACK_ID    # which button, when result is action
+```
+
+It also fires `ring_until_acknowledged_done` with `tag`, `result`, `action`
+and `event_data`, so a caller can start it with `script.turn_on` and react
+later. To stop it early, fire `ring_until_acknowledged_cancel` with the
+`tag`.
+
+On iOS, swiping a notification away doesn't tell Home Assistant, so iPhones
+can only answer with the buttons. Give the buttons action IDs that are unique
+to this alert: iOS doesn't send the tag with a button press.
 
 ## Calendar chore task sync
 

@@ -1,0 +1,199 @@
+blueprint:
+  name: Ring until acknowledged
+  description: >-
+    Sends a notification again and again, like an alarm, until someone presses
+    one of its buttons or (Android) swipes it away, or a time limit passes.
+    Follows each phone's ringer mode. Returns which button was pressed and
+    fires a ring_until_acknowledged_done event.
+
+
+    Call it with `people`, `tag` and `buttons` (a list of {action, title}),
+    plus optional `title`, `message`, `data`, `data_android`, `data_ios`,
+    `final_message` and `event_data`. Needs the "Notify people at home"
+    script blueprint. Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#ring-until-acknowledged
+  domain: script
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/script/notify/ring_until_acknowledged.yaml
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    notify_script:
+      name: Notify script
+      description: A script made from the "Notify people at home" blueprint.
+      selector:
+        entity:
+          domain: script
+    interval:
+      name: Ring every (seconds)
+      description: Slightly longer than the notification sound.
+      default: 30
+      selector:
+        number:
+          min: 10
+          max: 300
+          unit_of_measurement: s
+          mode: box
+    max_duration:
+      name: Stop ringing after (seconds)
+      description: Then leaves one quiet notification without buttons.
+      default: 300
+      selector:
+        number:
+          min: 30
+          max: 3600
+          unit_of_measurement: s
+          mode: box
+
+fields:
+  people:
+    name: People
+    required: true
+    selector:
+      entity:
+        domain: person
+        multiple: true
+  tag:
+    name: Tag
+    description: Identifies the notification. A swipe or cancel matches on it.
+    required: true
+    selector:
+      text: {}
+  title:
+    name: Title
+    selector:
+      text: {}
+  message:
+    name: Message
+    selector:
+      text: {}
+  buttons:
+    name: Buttons
+    description: >-
+      List of {action, title}. Pressing any stops the ringing. Use action IDs
+      unique to this alert: iOS doesn't send the tag with a button press.
+    selector:
+      object: {}
+  data:
+    name: Extra data
+    description: Passed to the notify script's `data` (channel, sound, image...).
+    selector:
+      object: {}
+  data_android:
+    name: Extra data (Android)
+    selector:
+      object: {}
+  data_ios:
+    name: Extra data (iOS)
+    selector:
+      object: {}
+  final_message:
+    name: Message after timeout
+    description: Left behind, quietly, when nobody answers. Default is Message.
+    selector:
+      text: {}
+  event_data:
+    name: Event data
+    description: Copied into the ring_until_acknowledged_done event.
+    selector:
+      object: {}
+
+mode: parallel
+max: 20
+
+sequence:
+  - variables:
+      notify_script: !input notify_script
+      interval_s: !input interval
+      max_s: !input max_duration
+      people_list: "{{ [people] if people is string else (people | default([]) | list) }}"
+      button_list: "{{ buttons | default([], true) }}"
+      action_ids: "{{ button_list | map(attribute='action') | list }}"
+      base_data: "{{ data | default({}, true) }}"
+      android_data: "{{ data_android | default({}, true) }}"
+      ios_data: "{{ data_ios | default({}, true) }}"
+      deadline: "{{ now().timestamp() + max_s | float }}"
+      next_send: "{{ now().timestamp() }}"
+      result: ""
+      pressed: ""
+  # wait_for_trigger can't match a dynamic list of actions, so wake on any
+  # event of these types and ignore the ones for other notifications.
+  - repeat:
+      until: "{{ result != '' or now().timestamp() >= deadline }}"
+      sequence:
+        - if:
+            - condition: template
+              value_template: "{{ now().timestamp() >= next_send }}"
+          then:
+            - action: "{{ notify_script }}"
+              data:
+                people: "{{ people_list }}"
+                only_home: false
+                title: "{{ title | default('') }}"
+                message: "{{ message | default('') }}"
+                tag: "{{ tag }}"
+                data: "{{ dict(base_data, actions=button_list, persistent=false, sticky=false) }}"
+                data_android: "{{ android_data }}"
+                data_ios: "{{ ios_data }}"
+            - variables:
+                next_send: "{{ now().timestamp() + interval_s | float }}"
+        - wait_for_trigger:
+            - trigger: event
+              event_type: mobile_app_notification_action
+            - trigger: event
+              event_type: mobile_app_notification_cleared
+            - trigger: event
+              event_type: ring_until_acknowledged_cancel
+          timeout: "{{ [([next_send, deadline] | min) - now().timestamp(), 0] | max }}"
+          continue_on_timeout: true
+        - variables:
+            result: >-
+              {%- set e = wait.trigger.event if wait.trigger else none -%}
+              {%- if e is none -%}{{ result }}
+              {%- elif e.event_type == 'mobile_app_notification_action' and e.data.action in action_ids -%}action
+              {%- elif e.event_type == 'mobile_app_notification_cleared' and e.data.tag == tag -%}cleared
+              {%- elif e.event_type == 'ring_until_acknowledged_cancel' and e.data.tag == tag -%}cancelled
+              {%- else -%}{{ result }}
+              {%- endif -%}
+            pressed: >-
+              {{ wait.trigger.event.data.action
+                 if wait.trigger and result == 'action' else pressed }}
+  - variables:
+      result: "{{ result if result != '' else 'timeout' }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ result in ['action', 'cleared'] }}"
+        sequence:
+          - action: "{{ notify_script }}"
+            data:
+              people: "{{ people_list }}"
+              clear: true
+              tag: "{{ tag }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ result == 'timeout' }}"
+        sequence:
+          # Same tag, so it replaces the ringing one; no buttons, no sound.
+          - action: "{{ notify_script }}"
+            data:
+              people: "{{ people_list }}"
+              only_home: false
+              title: "{{ title | default('') }}"
+              message: "{{ final_message | default(message | default(''), true) }}"
+              tag: "{{ tag }}"
+              data: "{{ dict(base_data, actions=[], alert_once=true, persistent=false, sticky=false) }}"
+              data_android: "{{ android_data }}"
+              data_ios: "{{ dict(ios_data, push={'interruption-level': 'passive'}) }}"
+  - event: ring_until_acknowledged_done
+    event_data:
+      tag: "{{ tag }}"
+      result: "{{ result }}"
+      action: "{{ pressed }}"
+      event_data: "{{ event_data | default({}, true) }}"
+  - variables:
+      response:
+        result: "{{ result }}"
+        action: "{{ pressed }}"
+  - stop: Done
+    response_variable: response
