@@ -206,6 +206,16 @@ blueprint:
           selector:
             text:
               type: password
+        omw_label:
+          name: '"On my way" button'
+          default: On my way
+          selector:
+            text: {}
+        seen_label:
+          name: '"Seen" button'
+          default: Seen
+          selector:
+            text: {}
         debug_people:
           name: Debug copy to
           description: Also get everything the receiver gets.
@@ -214,6 +224,31 @@ blueprint:
             entity:
               domain: person
               multiple: true
+    replies:
+      name: Replies to the traveller
+      description: "Templates: `receiver` and `traveller` are the names."
+      collapsed: true
+      input:
+        reply_omw:
+          name: After "On my way"
+          default: "{{ receiver }} is coming"
+          selector:
+            text: {}
+        reply_seen_almost:
+          name: After "Seen" (almost here)
+          default: "{{ receiver }} has seen you're nearly here"
+          selector:
+            text: {}
+        reply_seen_arrived:
+          name: After "Seen" (arrived)
+          default: "{{ receiver }} has seen that you've arrived"
+          selector:
+            text: {}
+        reply_not_seen:
+          name: No answer
+          default: "{{ receiver }} hasn't seen it"
+          selector:
+            text: {}
 
 mode: parallel
 max: 10
@@ -239,6 +274,10 @@ triggers:
   - trigger: event
     event_type: journey_tracker_start
     id: manual
+  # A ringing alert ended (button, swipe, timeout or cancel).
+  - trigger: event
+    event_type: ring_until_acknowledged_done
+    id: ring_done
   # A restart drops running journeys: clear what they left on phones.
   - trigger: homeassistant
     event: start
@@ -249,6 +288,7 @@ variables:
   eta_a_to_b: !input eta_a_to_b
   eta_b_to_a: !input eta_b_to_a
   notify_script: !input notify_script
+  ring_script: !input ring_script
   min_eta: !input min_eta
   eta_change: !input eta_change
   realert_gap: !input realert_gap
@@ -266,6 +306,8 @@ variables:
   alarm_channel: !input alarm_channel
   ios_sound: !input ios_sound
   static_maps_key: !input static_maps_key
+  omw_label: !input omw_label
+  seen_label: !input seen_label
   debug_people: !input debug_people
 
 actions:
@@ -316,6 +358,9 @@ actions:
               tag: "{{ key ~ '_' ~ slug }}"
               alert_tag: "{{ tag ~ '_alert' }}"
               eta_tag: "{{ tag ~ '_eta' }}"
+              ring_buttons: >-
+                {{ [{'action': alert_tag ~ '_OMW', 'title': omw_label},
+                    {'action': alert_tag ~ '_SEEN', 'title': seen_label}] }}
               stop_action: "{{ tag ~ '_STOP' }}"
               eta_sensor: "{{ eta_a_to_b if traveller == person_a else eta_b_to_a }}"
               traveller_name: "{{ state_attr(traveller, 'friendly_name') or slug }}"
@@ -402,8 +447,12 @@ actions:
                                  and t.event.data.get('journey_id') != journey_id else 'other' -}}
                           {%- elif t.event.event_type == 'mobile_app_notification_action' -%}
                             {{- 'stop' if t.event.data.get('action') == stop_action else 'other' -}}
+                          {%- elif t.event.event_type == 'ring_until_acknowledged_done' -%}
+                            {{- 'acked' if t.event.data.get('tag') == alert_tag
+                                 and t.event.data.get('result') in ['action', 'cleared'] else 'other' -}}
                           {%- else -%}other
                           {%- endif -%}
+                        almost_acked: "{{ almost_acked or wake == 'acked' }}"
                         exit_reason: >-
                           {%- if wake == 'replaced' -%}replaced
                           {%- elif wake == 'stop' -%}stopped
@@ -477,15 +526,41 @@ actions:
                                 people: "{{ recipients }}"
                                 clear: true
                                 tag: "{{ tag }}"
-                            - action: "{{ notify_script }}"
-                              continue_on_error: true
-                              data:
-                                people: "{{ recipients }}"
-                                only_home: false
-                                tag: "{{ alert_tag }}"
-                                title: "{{ traveller_name }} has arrived"
-                                message: "{{ now().strftime('%H:%M') }}"
-                                data: "{{ alarm_data }}"
+                            - if:
+                                - condition: template
+                                  value_template: "{{ almost_acked }}"
+                              then:
+                                - action: "{{ notify_script }}"
+                                  continue_on_error: true
+                                  data:
+                                    people: "{{ recipients }}"
+                                    only_home: false
+                                    tag: "{{ alert_tag }}"
+                                    title: "{{ traveller_name }} has arrived"
+                                    message: "{{ now().strftime('%H:%M') }}"
+                                    data: "{{ alarm_data }}"
+                              else:
+                                # Replaces a still-ringing "almost here".
+                                - event: ring_until_acknowledged_cancel
+                                  event_data:
+                                    tag: "{{ alert_tag }}"
+                                - action: script.turn_on
+                                  continue_on_error: true
+                                  target:
+                                    entity_id: "{{ ring_script }}"
+                                  data:
+                                    variables:
+                                      people: "{{ recipients }}"
+                                      tag: "{{ alert_tag }}"
+                                      title: "{{ traveller_name }} has arrived"
+                                      message: "{{ now().strftime('%H:%M') }}"
+                                      buttons: "{{ ring_buttons }}"
+                                      data: "{{ alarm_data }}"
+                                      event_data:
+                                        key: "{{ key }}"
+                                        traveller: "{{ traveller }}"
+                                        receiver: "{{ receiver }}"
+                                        stage: arrived
                     # Decision point "nearby fired" (Task 5 rings here).
                     - if:
                         - condition: template
@@ -498,29 +573,37 @@ actions:
                             r_lat: "{{ state_attr(receiver, 'latitude') }}"
                             r_lon: "{{ state_attr(receiver, 'longitude') }}"
                             has_coords: "{{ [t_lat, t_lon, r_lat, r_lon] | select('is_number') | list | count == 4 }}"
-                        - action: "{{ notify_script }}"
+                        - action: script.turn_on
                           continue_on_error: true
+                          target:
+                            entity_id: "{{ ring_script }}"
                           data:
-                            people: "{{ recipients }}"
-                            only_home: false
-                            tag: "{{ alert_tag }}"
-                            title: "{{ traveller_name }} is almost here"
-                            message: >-
-                              {{ '~' ~ eta_ts | timestamp_custom('%H:%M') if eta_ts is not none
-                                 else 'Nearly here' }}
-                            data: "{{ alarm_data }}"
-                            # Map keys are presence checks: omitted = false.
-                            data_ios: >-
-                              {{ {'action_data': {'latitude': r_lat | string, 'longitude': r_lon | string,
-                                  'second_latitude': t_lat | string, 'second_longitude': t_lon | string,
-                                  'shows_line_between_points': true, 'shows_traffic': true}}
-                                 if has_coords else {} }}
-                            data_android: >-
-                              {{ {'image': 'https://maps.googleapis.com/maps/api/staticmap?size=640x320&scale=2'
-                                  ~ '&markers=color:green%7C' ~ t_lat ~ ',' ~ t_lon
-                                  ~ '&markers=color:red%7C' ~ r_lat ~ ',' ~ r_lon
-                                  ~ '&key=' ~ static_maps_key}
-                                 if has_coords and static_maps_key else {} }}
+                            variables:
+                              people: "{{ recipients }}"
+                              tag: "{{ alert_tag }}"
+                              title: "{{ traveller_name }} is almost here"
+                              message: >-
+                                {{ '~' ~ eta_ts | timestamp_custom('%H:%M') if eta_ts is not none
+                                   else 'Nearly here' }}
+                              buttons: "{{ ring_buttons }}"
+                              data: "{{ alarm_data }}"
+                              # Map keys are presence checks: omitted = false.
+                              data_ios: >-
+                                {{ {'action_data': {'latitude': r_lat | string, 'longitude': r_lon | string,
+                                    'second_latitude': t_lat | string, 'second_longitude': t_lon | string,
+                                    'shows_line_between_points': true, 'shows_traffic': true}}
+                                   if has_coords else {} }}
+                              data_android: >-
+                                {{ {'image': 'https://maps.googleapis.com/maps/api/staticmap?size=640x320&scale=2'
+                                    ~ '&markers=color:green%7C' ~ t_lat ~ ',' ~ t_lon
+                                    ~ '&markers=color:red%7C' ~ r_lat ~ ',' ~ r_lon
+                                    ~ '&key=' ~ static_maps_key}
+                                   if has_coords and static_maps_key else {} }}
+                              event_data:
+                                key: "{{ key }}"
+                                traveller: "{{ traveller }}"
+                                receiver: "{{ receiver }}"
+                                stage: almost
                     - if:
                         - condition: template
                           value_template: "{{ exit_reason == '' }}"
@@ -628,3 +711,45 @@ actions:
                   platform: ios
                   clear: true
                   tag: "{{ eta_tag }}"
+
+      # Tell the traveller how the receiver answered a ringing alert.
+      - conditions:
+          - condition: trigger
+            id: ring_done
+          - condition: template
+            value_template: >-
+              {{ (trigger.event.data.get('event_data') or {}).get('key') == key
+                 and trigger.event.data.get('result') != 'cancelled' }}
+        sequence:
+          - variables:
+              ed: "{{ trigger.event.data.event_data }}"
+              result: "{{ trigger.event.data.result }}"
+              pressed: "{{ trigger.event.data.get('action') or '' }}"
+              traveller_id: "{{ ed.traveller }}"
+              traveller: "{{ state_attr(ed.traveller, 'friendly_name') or ed.traveller }}"
+              receiver: "{{ state_attr(ed.receiver, 'friendly_name') or ed.receiver }}"
+              reply_omw: !input reply_omw
+              reply_seen_almost: !input reply_seen_almost
+              reply_seen_arrived: !input reply_seen_arrived
+              reply_not_seen: !input reply_not_seen
+              reply: >-
+                {%- if result == 'action' and pressed.endswith('_OMW') -%}{{ reply_omw }}
+                {%- elif result in ['action', 'cleared'] -%}
+                  {{- reply_seen_arrived if ed.get('stage') == 'arrived' else reply_seen_almost -}}
+                {%- elif result == 'timeout' -%}{{ reply_not_seen }}
+                {%- endif -%}
+          - condition: template
+            value_template: "{{ reply | trim != '' }}"
+          - action: "{{ notify_script }}"
+            continue_on_error: true
+            data:
+              people: "{{ ([traveller_id] + debug_people) | unique | list }}"
+              only_home: false
+              tag: "{{ key ~ '_' ~ (traveller_id | replace('person.', '')) ~ '_reply' }}"
+              title: "{{ reply }}"
+              message: "{{ now().strftime('%H:%M') }}"
+              data:
+                car_ui: true
+                persistent: false
+                push:
+                  interruption-level: time-sensitive
