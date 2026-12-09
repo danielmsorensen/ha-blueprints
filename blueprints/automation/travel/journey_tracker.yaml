@@ -1,0 +1,423 @@
+blueprint:
+  name: Journey tracker
+  description: >-
+    When one of two people sets off towards the other (leaving work, or
+    started by hand), shows the other person a live view of the journey on
+    their phone: ETA countdown, progress bar and arrival time, updated as the
+    traveller moves (Android Live Update / iOS Live Activity).
+
+
+    Needs a travel-time sensor per direction (e.g. Google Travel Time from one
+    person to the other, polling off) and the "Notify people at home" and
+    "Ring until acknowledged" script blueprints. Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#journey-tracker
+  domain: automation
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/automation/travel/journey_tracker.yaml
+  homeassistant:
+    min_version: 2026.7.0
+  input:
+    people:
+      name: People
+      input:
+        person_a:
+          name: Person A
+          selector:
+            entity:
+              domain: person
+        person_b:
+          name: Person B
+          selector:
+            entity:
+              domain: person
+        a_zones:
+          name: Person A's trigger zones
+          description: Leaving one of these starts A's journey. Empty = manual only.
+          default: []
+          selector:
+            entity:
+              domain: zone
+              multiple: true
+        b_zones:
+          name: Person B's trigger zones
+          default: []
+          selector:
+            entity:
+              domain: zone
+              multiple: true
+        eta_a_to_b:
+          name: Travel time A → B
+          description: Duration sensor from A to B (e.g. Google Travel Time, polling off).
+          selector:
+            entity:
+              domain: sensor
+        eta_b_to_a:
+          name: Travel time B → A
+          selector:
+            entity:
+              domain: sensor
+    scripts:
+      name: Scripts
+      input:
+        notify_script:
+          name: Notify script
+          description: A script made from the "Notify people at home" blueprint.
+          selector:
+            entity:
+              domain: script
+        ring_script:
+          name: Ring script
+          description: A script made from the "Ring until acknowledged" blueprint.
+          selector:
+            entity:
+              domain: script
+    when:
+      name: When to start automatically
+      input:
+        after:
+          name: After
+          default: "15:00:00"
+          selector:
+            time: {}
+        before:
+          name: Before
+          default: "23:59:00"
+          selector:
+            time: {}
+        weekdays:
+          name: Days
+          default: [mon, tue, wed, thu, fri]
+          selector:
+            select:
+              multiple: true
+              options:
+                - {label: Monday, value: mon}
+                - {label: Tuesday, value: tue}
+                - {label: Wednesday, value: wed}
+                - {label: Thursday, value: thu}
+                - {label: Friday, value: fri}
+                - {label: Saturday, value: sat}
+                - {label: Sunday, value: sun}
+        min_eta:
+          name: Minimum travel time (minutes)
+          description: Automatic starts below this are skipped (already together).
+          default: 9
+          selector:
+            number: {min: 0, max: 120, unit_of_measurement: min, mode: box}
+    tuning:
+      name: Updates
+      collapsed: true
+      input:
+        eta_change:
+          name: ETA change to show (minutes)
+          description: Shows "+N min" once the ETA moves this much from the first one.
+          default: 3
+          selector:
+            number: {min: 1, max: 60, unit_of_measurement: min, mode: box}
+        refresh_min:
+          name: Refresh at most every (minutes)
+          default: 2
+          selector:
+            number: {min: 0.5, max: 30, step: 0.5, unit_of_measurement: min, mode: box}
+        refresh_max:
+          name: Refresh at least every (minutes)
+          default: 5
+          selector:
+            number: {min: 1, max: 60, step: 0.5, unit_of_measurement: min, mode: box}
+        timeout:
+          name: Give up after (minutes)
+          default: 120
+          selector:
+            number: {min: 10, max: 480, unit_of_measurement: min, mode: box}
+        request_location:
+          name: Ask the traveller's phone for a location at the start
+          default: true
+          selector:
+            boolean: {}
+    look:
+      name: Notification
+      collapsed: true
+      input:
+        key:
+          name: Key
+          description: Tag prefix. Unique per automation.
+          default: journey
+          selector:
+            text: {}
+        tap_url:
+          name: Open when tapped
+          default: /dashboard-home/people
+          selector:
+            text: {}
+        live_channel:
+          name: Android channel (live view)
+          default: Journeys
+          selector:
+            text: {}
+        stop_label:
+          name: Stop button label
+          default: Stop
+          selector:
+            text: {}
+        debug_people:
+          name: Debug copy to
+          description: Also get everything the receiver gets.
+          default: []
+          selector:
+            entity:
+              domain: person
+              multiple: true
+
+mode: parallel
+max: 10
+
+trigger_variables:
+  person_a: !input person_a
+  person_b: !input person_b
+  a_zones: !input a_zones
+  b_zones: !input b_zones
+
+triggers:
+  # True once the person is in none of their trigger zones: fires on leaving.
+  - trigger: template
+    value_template: >-
+      {{ a_zones | count > 0 and
+         (state_attr(person_a, 'in_zones') or []) | select('in', a_zones) | list | count == 0 }}
+    id: start_a
+  - trigger: template
+    value_template: >-
+      {{ b_zones | count > 0 and
+         (state_attr(person_b, 'in_zones') or []) | select('in', b_zones) | list | count == 0 }}
+    id: start_b
+  - trigger: event
+    event_type: journey_tracker_start
+    id: manual
+  # A restart drops running journeys: clear what they left on phones.
+  - trigger: homeassistant
+    event: start
+    id: ha_start
+
+variables:
+  key: !input key
+  eta_a_to_b: !input eta_a_to_b
+  eta_b_to_a: !input eta_b_to_a
+  notify_script: !input notify_script
+  min_eta: !input min_eta
+  eta_change: !input eta_change
+  refresh_min: !input refresh_min
+  refresh_max: !input refresh_max
+  timeout_min: !input timeout
+  request_location: !input request_location
+  tap_url: !input tap_url
+  live_channel: !input live_channel
+  stop_label: !input stop_label
+  debug_people: !input debug_people
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: ha_start
+        sequence:
+          - repeat:
+              for_each: >-
+                {%- set ns = namespace(tags=[]) -%}
+                {%- for p in [person_a, person_b] -%}
+                  {%- set t = key ~ '_' ~ (p | replace('person.', '')) -%}
+                  {%- set ns.tags = ns.tags + [t, t ~ '_alert'] -%}
+                {%- endfor -%}
+                {{ ns.tags }}
+              sequence:
+                - action: "{{ notify_script }}"
+                  continue_on_error: true
+                  data:
+                    people: "{{ ([person_a, person_b] + debug_people) | unique | list }}"
+                    clear: true
+                    tag: "{{ repeat.item }}"
+
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: template
+                value_template: >-
+                  {{ trigger.id == 'manual'
+                     and trigger.event.data.get('traveller') in [person_a, person_b] }}
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: [start_a, start_b]
+                  - condition: time
+                    after: !input after
+                    before: !input before
+                    weekday: !input weekdays
+        sequence:
+          - variables:
+              traveller: >-
+                {{ person_a if trigger.id == 'start_a' else person_b if trigger.id == 'start_b'
+                   else trigger.event.data.traveller }}
+              receiver: "{{ person_b if traveller == person_a else person_a }}"
+              is_auto: "{{ trigger.id != 'manual' }}"
+              slug: "{{ traveller | replace('person.', '') }}"
+              tag: "{{ key ~ '_' ~ slug }}"
+              alert_tag: "{{ tag ~ '_alert' }}"
+              stop_action: "{{ tag ~ '_STOP' }}"
+              eta_sensor: "{{ eta_a_to_b if traveller == person_a else eta_b_to_a }}"
+              traveller_name: "{{ state_attr(traveller, 'friendly_name') or slug }}"
+              receiver_name: "{{ state_attr(receiver, 'friendly_name') or receiver }}"
+              recipients: "{{ ([receiver] + debug_people) | unique | list }}"
+              journey_id: "{{ context.id }}"
+              start_ts: "{{ now().timestamp() }}"
+          # Replace this traveller's running journey, if any.
+          - event: journey_tracker_stop
+            event_data:
+              key: "{{ key }}"
+              traveller: "{{ traveller }}"
+              journey_id: "{{ journey_id }}"
+          - event: ring_until_acknowledged_cancel
+            event_data:
+              tag: "{{ alert_tag }}"
+          - if:
+              - condition: template
+                value_template: "{{ request_location }}"
+            then:
+              - action: "{{ notify_script }}"
+                continue_on_error: true
+                data:
+                  people: "{{ [traveller] }}"
+                  only_home: false
+                  platform: ios
+                  message: request_location_update
+              - action: "{{ notify_script }}"
+                continue_on_error: true
+                data:
+                  people: "{{ [traveller] }}"
+                  only_home: false
+                  platform: android
+                  message: command_update_sensors
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id:
+                      - !input person_a
+                      - !input person_b
+                timeout:
+                  seconds: 10
+                continue_on_timeout: true
+          - variables:
+              iteration: 0
+              exit_reason: ""
+              wake: ""
+              eta_min: null
+              eta_ts: null
+              first_eta_ts: null
+              last_refresh_ts: 0
+          - repeat:
+              until: "{{ exit_reason != '' }}"
+              sequence:
+                - if:
+                    - condition: template
+                      value_template: "{{ iteration > 0 }}"
+                  then:
+                    # Events for other journeys also wake this; sorted out below.
+                    - wait_for_trigger:
+                        - trigger: state
+                          entity_id:
+                            - !input person_a
+                            - !input person_b
+                        - trigger: event
+                          event_type: journey_tracker_stop
+                        - trigger: event
+                          event_type: mobile_app_notification_action
+                        - trigger: event
+                          event_type: ring_until_acknowledged_done
+                      timeout: "{{ refresh_max | float * 60 }}"
+                      continue_on_timeout: true
+                    - variables:
+                        wake: >-
+                          {%- set t = wait.trigger -%}
+                          {%- if not t -%}timeout
+                          {%- elif t.event is not defined -%}{{ 'location' if t.entity_id == traveller else 'other' }}
+                          {%- elif t.event.event_type == 'journey_tracker_stop' -%}
+                            {{- 'replaced' if t.event.data.get('key') == key and t.event.data.get('traveller') == traveller
+                                 and t.event.data.get('journey_id') != journey_id else 'other' -}}
+                          {%- elif t.event.event_type == 'mobile_app_notification_action' -%}
+                            {{- 'stop' if t.event.data.get('action') == stop_action else 'other' -}}
+                          {%- else -%}other
+                          {%- endif -%}
+                        exit_reason: >-
+                          {%- if wake == 'replaced' -%}replaced
+                          {%- elif wake == 'stop' -%}stopped
+                          {%- elif now().timestamp() - start_ts > timeout_min | float * 60 -%}timeout
+                          {%- endif -%}
+                - if:
+                    - condition: template
+                      value_template: >-
+                        {{ exit_reason == '' and (iteration == 0
+                           or now().timestamp() - last_refresh_ts >= refresh_min | float * 60) }}
+                  then:
+                    - action: homeassistant.update_entity
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ eta_sensor }}"
+                    # Minutes, from the sensor's own unit; none if unavailable.
+                    - variables:
+                        new_eta: >-
+                          {%- set s = states(eta_sensor) -%}
+                          {%- set f = {'h': 60, 'min': 1, 's': 1 / 60, 'd': 1440}.get(
+                                state_attr(eta_sensor, 'unit_of_measurement'), 60) -%}
+                          {{ (s | float * f) if is_number(s) else none }}
+                        eta_min: "{{ new_eta if new_eta is not none else eta_min }}"
+                        eta_ts: >-
+                          {{ (now().timestamp() + new_eta * 60) | round(0)
+                             if new_eta is not none else eta_ts }}
+                        last_refresh_ts: "{{ now().timestamp() }}"
+                        first_eta_ts: "{{ eta_ts if first_eta_ts is none else first_eta_ts }}"
+                        exit_reason: >-
+                          {{ 'not_needed' if iteration == 0 and is_auto
+                             and (eta_min is none or eta_min <= min_eta | float) else '' }}
+                    - if:
+                        - condition: template
+                          value_template: "{{ exit_reason == '' }}"
+                      then:
+                        - action: "{{ notify_script }}"
+                          continue_on_error: true
+                          data:
+                            people: "{{ recipients }}"
+                            only_home: false
+                            tag: "{{ tag }}"
+                            title: "{{ traveller_name }} → you"
+                            message: >-
+                              {%- if eta_ts is none -%}ETA updating…
+                              {%- else -%}
+                                Arrives ~{{ eta_ts | timestamp_custom('%H:%M') }}
+                                {%- set dist = state_attr(eta_sensor, 'distance') -%}
+                                {%- if dist %} · {{ dist }}{% endif -%}
+                                {%- set drift = ((eta_ts - first_eta_ts) / 60) | round(0) | int -%}
+                                {%- if drift | abs >= eta_change | float %} · {{ '%+d' | format(drift) }} min{% endif -%}
+                              {%- endif -%}
+                            data: >-
+                              {%- set elapsed = now().timestamp() - start_ts -%}
+                              {%- set remaining = [eta_ts - now().timestamp(), 0] | max if eta_ts is not none else none -%}
+                              {%- set progress = 0 if remaining is none
+                                   else (100 * elapsed / [elapsed + remaining, 1] | max) | round(0) | int -%}
+                              {%- set d = {'live_update': true, 'sticky': true, 'channel': live_channel,
+                                   'notification_icon': 'mdi:car', 'url': tap_url, 'clickAction': tap_url,
+                                   'progress': [progress, 100] | min, 'progress_max': 100,
+                                   'actions': [{'action': stop_action, 'title': stop_label}]} -%}
+                              {%- if eta_ts is not none -%}
+                                {%- set d = dict(d, chronometer=true, when=eta_ts | int,
+                                     critical_text=eta_ts | timestamp_custom('%H:%M')) -%}
+                              {%- endif -%}
+                              {%- if iteration > 0 -%}{%- set d = dict(d, alert_once=true, silent=true) -%}{%- endif -%}
+                              {{ d }}
+                - variables:
+                    iteration: "{{ iteration + 1 }}"
+          - if:
+              - condition: template
+                value_template: "{{ exit_reason in ['stopped', 'timeout'] }}"
+            then:
+              - action: "{{ notify_script }}"
+                continue_on_error: true
+                data:
+                  people: "{{ recipients }}"
+                  clear: true
+                  tag: "{{ tag }}"
