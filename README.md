@@ -34,7 +34,16 @@ assigned to each person (**Settings → People**), so there's nothing to map.
 
 `people` (required), `message`, `title`, `tag`, `action_id`, `action_title`,
 `only_home` (default true), `clear` (default false: removes the tag's
-notification from every listed person's phone).
+notification from every listed person's phone), and:
+
+- `data`: merged into the notification data, overriding the defaults (e.g.
+  `push`, `actions`, `live_update`).
+- `data_android` / `data_ios`: merged after `data`, for that platform's phones
+  only.
+- `platform` (default `all`): `android` or `ios` to only send to, or clear on,
+  those phones.
+
+Merges are shallow: a key you pass replaces the whole default value.
 
 On iOS, turn on **Settings → Notifications → Announce Notifications** for the
 HA app to have Siri read time-sensitive notifications in CarPlay.
