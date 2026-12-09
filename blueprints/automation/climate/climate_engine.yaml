@@ -1,0 +1,356 @@
+blueprint:
+  name: Climate engine
+  description: >-
+    Heats each room from layered "Climate rule" scripts and a Matrix Helper
+    matrix (rows = profiles, columns = area IDs). Every 5 minutes, and when a
+    watched entity changes, it runs every script with the rule label, merges
+    the active rules' rows room by room (highest priority wins, rooms no rule
+    sets are turned off) and sends only what changed to each area's climate
+    entities, preferring Better Thermostat ones. Preheat starts rooms early
+    using Better Thermostat's learned heating rate.
+
+
+    Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#climate-rules
+  domain: automation
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/automation/climate/climate_engine.yaml
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    matrix:
+      name: Matrix
+      description: Matrix Helper entity. Rows are profiles, columns are area IDs.
+      selector:
+        entity:
+          filter:
+            integration: matrix_helper
+    rule_label:
+      name: Rule label
+      description: Scripts with this label are the rules.
+      selector:
+        label: {}
+    enabled:
+      name: Enabled switch
+      description: Off turns every room off and pauses the engine.
+      selector:
+        entity:
+          domain: input_boolean
+    occupancy:
+      name: Occupancy
+      description: >-
+        Passes while the house counts as occupied, e.g. anyone home for 2
+        minutes. Empty = always occupied.
+      default: []
+      selector:
+        condition: {}
+    watch:
+      name: Re-evaluate when these change
+      description: >-
+        Entities the rules or occupancy depend on (people, day type, heating
+        system...), so changes apply at once instead of within 5 minutes.
+      default: []
+      selector:
+        entity:
+          multiple: true
+    away_until:
+      name: Away until
+      description: >-
+        Date-and-time helper. While nobody is home before this time, rules are
+        suppressed and the rooms that rules want at this time are preheated to
+        be ready by it. Ignored once passed or when someone is home.
+      selector:
+        entity:
+          domain: input_datetime
+    unoccupied_hold:
+      name: Unoccupied hold (minutes)
+      description: How long a "Hold" rule keeps heating with nobody home after its start.
+      default: 120
+      selector:
+        number:
+          min: 0
+          max: 720
+          unit_of_measurement: min
+          mode: box
+    preheat_cap:
+      name: Preheat cap
+      description: Number helper (minutes). The earliest a room may start before its rule.
+      selector:
+        entity:
+          domain:
+            - input_number
+            - number
+    preheat_margin:
+      name: Preheat margin
+      description: Multiplies the computed heat-up time.
+      default: 1.25
+      selector:
+        number:
+          min: 1
+          max: 3
+          step: 0.05
+          mode: box
+    fallback_rate:
+      name: Fallback heat-up rate (min per °C)
+      description: Used when a room has no learned Better Thermostat heating rate.
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 600
+          unit_of_measurement: min/°C
+          mode: box
+    store:
+      name: State store
+      description: >-
+        Text helper (max length 255) where the engine keeps what it last sent.
+      selector:
+        entity:
+          domain: input_text
+    status:
+      name: Active rules display
+      description: Text helper (max length 255) showing the active rules.
+      selector:
+        entity:
+          domain: input_text
+
+mode: queued
+max: 2
+max_exceeded: silent
+
+triggers:
+  - trigger: time_pattern
+    minutes: /5
+    id: tick
+  - trigger: homeassistant
+    event: start
+    id: resend
+  - trigger: state
+    entity_id: !input enabled
+    id: enabled
+  - trigger: state
+    entity_id: !input matrix
+    id: tick
+  - trigger: state
+    entity_id: !input away_until
+    id: tick
+  - trigger: state
+    entity_id: !input watch
+    id: tick
+
+variables:
+  matrix: !input matrix
+  rule_label: !input rule_label
+  enabled: !input enabled
+  away_until: !input away_until
+  hold: !input unoccupied_hold
+  cap_entity: !input preheat_cap
+  margin: !input preheat_margin
+  fallback_rate: !input fallback_rate
+  store: !input store
+  status: !input status
+  data: "{{ state_attr(matrix, 'data') or {} }}"
+  columns: "{{ state_attr(matrix, 'columns') or [] }}"
+  stored: >-
+    {% set s = states(store) %}
+    {{ s | from_json(default={}) if s.startswith('{') else {} }}
+  # Area -> climate entities, Better Thermostat ones only if the area has any.
+  targets: >-
+    {% set bt = integration_entities('better_thermostat') %}
+    {% set ns = namespace(m={}) %}
+    {% for a in columns %}
+      {% set cl = area_entities(a) | select('match', 'climate\\.') | list %}
+      {% set b = cl | select('in', bt) | list %}
+      {% set ns.m = dict(ns.m, **{a: b if b else cl}) %}
+    {% endfor %}
+    {{ ns.m }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ not is_state(enabled, 'on') }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ trigger.id == 'enabled' }}"
+        then:
+          - action: climate.turn_off
+            continue_on_error: true
+            target:
+              entity_id: "{{ targets.values() | sum(start=[]) | unique | list }}"
+          - action: input_text.set_value
+            continue_on_error: true
+            target:
+              entity_id: "{{ store }}"
+            data:
+              value: '{"d":{},"r":1}'
+          - action: input_text.set_value
+            continue_on_error: true
+            target:
+              entity_id: "{{ status }}"
+            data:
+              value: Disabled
+      - stop: Disabled
+
+  # Evaluate every rule script. A failing script is reported, not fatal.
+  - variables:
+      rules: []
+      bad: []
+  - repeat:
+      for_each: >-
+        {{ label_entities(rule_label) | select('match', 'script\\.') | list }}
+      sequence:
+        - variables:
+            resp: null
+        - action: "{{ repeat.item }}"
+          response_variable: resp
+          continue_on_error: true
+        - variables:
+            rules: >-
+              {{ rules + [resp] if resp is mapping and resp.active is defined else rules }}
+            bad: >-
+              {{ bad if resp is mapping and resp.active is defined else bad + [repeat.item] }}
+
+  - variables:
+      occupied: false
+  - if:
+      - condition: and
+        conditions: !input occupancy
+    then:
+      - variables:
+          occupied: true
+
+  - variables:
+      plan: >-
+        {%- set m = now().hour * 60 + now().minute -%}
+        {%- set cap = states(cap_entity) | float(180) -%}
+        {%- set ts = state_attr(away_until, 'timestamp') -%}
+        {%- if ts is number and state_attr(away_until, 'has_date') -%}
+          {%- set until = ((ts - now().timestamp()) / 60) | round(0) -%}
+        {%- elif ts is number -%}
+          {%- set until = (ts / 60 - m) | round(0) -%}
+        {%- else -%}
+          {%- set until = -1 -%}
+        {%- endif -%}
+        {%- set away = not occupied and 0 < until <= 1440 -%}
+        {%- set at = (m + until) % 1440 -%}
+        {%- set ns = namespace(d={}, active=[], errors=[]) -%}
+        {%- for r in rules | sort(attribute='priority') -%}
+          {%- set row = data.get(r.profile | string | slugify) -%}
+          {%- if row is not mapping -%}
+            {%- set ns.errors = ns.errors + [r.name ~ ': no matrix row "' ~ r.profile ~ '"'] -%}
+          {%- elif r.active -%}
+            {%- set f = (r.from[:2] | int) * 60 + (r.from[3:5] | int) -%}
+            {%- set t = (r.to[:2] | int) * 60 + (r.to[3:5] | int) -%}
+            {%- set inwin = f == t or (f < t and f <= m < t) or (f > t and (m >= f or m < t)) -%}
+            {%- set at_in = f == t or (f < t and f <= at < t) or (f > t and (at >= f or at < t)) -%}
+            {%- set until_start = (f - m) % 1440 -%}
+            {%- set since = (m - f) % 1440 -%}
+            {%- set held = r.occupancy == 'hold' and not away -%}
+            {%- set on_now = inwin and (r.occupancy == 'always' or occupied
+                  or (held and since < hold)) -%}
+            {%- set may_pre = r.preheat and not inwin and (r.occupancy == 'always' or occupied or held) -%}
+            {%- set away_pre = away and r.occupancy != 'always' and at_in -%}
+            {%- set ns2 = namespace(used=false) -%}
+            {%- for a, v in row.items() if v is not none -%}
+              {%- set val = 'off' if v | float(0) <= 0 else v | float -%}
+              {%- set ents = targets.get(a, []) -%}
+              {%- set e = ents | first if ents else none -%}
+              {%- set cur = state_attr(e, 'current_temperature') if e else none -%}
+              {%- set hp = state_attr(e, 'heating_power') | float(0) if e else 0 -%}
+              {%- set rate = hp if hp > 0.001 else 1 / fallback_rate -%}
+              {%- if val == 'off' or cur is not number -%}
+                {%- set lead = 0 if val == 'off' else cap -%}
+              {%- else -%}
+                {%- set lead = [cap, [0, (val - cur) / rate * margin] | max] | min -%}
+              {%- endif -%}
+              {%- if on_now or (may_pre and until_start <= lead) or (away_pre and until <= lead) -%}
+                {%- set ns.d = dict(ns.d, **{a: val}) -%}
+                {%- set ns2.used = true -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if ns2.used -%}
+              {%- set ns.active = ns.active + [r.name] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- set ns3 = namespace(d={}) -%}
+        {%- for a in columns -%}
+          {%- set ns3.d = dict(ns3.d, **{a: ns.d.get(a, 'off')}) -%}
+        {%- endfor -%}
+        {{ dict(desired=ns3.d, active=ns.active | reverse | list, errors=ns.errors) }}
+      resend: "{{ trigger.id in ['resend', 'enabled'] or stored.get('r', 1) == 1 }}"
+      old: "{{ stored.get('d', {}) }}"
+      changed: >-
+        {{ plan.desired.items()
+           | selectattr(0, 'in', targets.keys())
+           | list
+           if resend else
+           plan.desired.items()
+           | selectattr(0, 'in', targets.keys())
+           | list
+           | reject('in', old.items() | list)
+           | list }}
+      # Any unavailable or degraded thermostat: resend everything next run,
+      # since commands while it's down may be dropped.
+      flaky: >-
+        {{ targets.values() | sum(start=[])
+           | select('is_state', ['unavailable', 'unknown']) | list | count > 0
+           or targets.values() | sum(start=[])
+           | select('is_state_attr', 'degraded_mode', true) | list | count > 0 }}
+
+  - repeat:
+      for_each: "{{ changed }}"
+      sequence:
+        - variables:
+            ents: "{{ targets.get(repeat.item[0], []) }}"
+        - condition: template
+          value_template: "{{ ents | count > 0 }}"
+        - if:
+            - condition: template
+              value_template: "{{ repeat.item[1] == 'off' }}"
+          then:
+            - action: climate.turn_off
+              continue_on_error: true
+              target:
+                entity_id: "{{ ents }}"
+          else:
+            - action: climate.set_temperature
+              continue_on_error: true
+              target:
+                entity_id: "{{ ents }}"
+              data:
+                temperature: "{{ repeat.item[1] }}"
+                hvac_mode: heat
+
+  - action: input_text.set_value
+    continue_on_error: true
+    target:
+      entity_id: "{{ store }}"
+    data:
+      value: "{{ dict(d=plan.desired, r=1 if flaky else 0) | to_json }}"
+  - action: input_text.set_value
+    continue_on_error: true
+    target:
+      entity_id: "{{ status }}"
+    data:
+      value: "{{ (plan.active | join(', ') or 'None')[:255] }}"
+
+  - variables:
+      errors: >-
+        {{ plan.errors + (bad | map('regex_replace', '$', ': not a climate rule script') | list)
+           + (['State store too long: give it max length 255, or fewer areas']
+              if (dict(d=plan.desired, r=0) | to_json | length) > 255 else []) }}
+  - if:
+      - condition: template
+        value_template: "{{ errors | count > 0 }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "climate_engine_{{ this.attributes.id }}"
+          title: Climate engine
+          message: "{{ errors | join('\n') }}"
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "climate_engine_{{ this.attributes.id }}"
