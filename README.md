@@ -133,7 +133,9 @@ Heating as layered rules instead of a fixed weekly schedule.
 - **Rules**: one script per rule, made from the Climate rule blueprint and
   given the engine's label (e.g. `climate_rule`) in the save dialog. Each has
   a profile, priority, a From–To window (From = To is all day), native
-  conditions, preheat and an occupancy mode:
+  conditions, preheat and an occupancy mode. Pick the profile from the
+  matrix's row entities (turn on **Row entities** in the matrix's options):
+  typo-proof and survives renames. Or type the row's label instead.
   - *Required*: only while the engine's occupancy condition passes.
   - *Hold*: also with nobody home, until the unoccupied hold runs out after
     From (e.g. warm the house for 17:30 on Mondays).

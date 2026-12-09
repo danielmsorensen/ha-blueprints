@@ -40,3 +40,13 @@ climate_rule_defaults:
     path: climate/climate_rule.yaml
     input:
       profile: Night
+
+climate_rule_row_picker:
+  alias: "CI climate_rule: row entity picker"
+  use_blueprint:
+    path: climate/climate_rule.yaml
+    input:
+      profile_row: sensor.climate_profiles_evening
+      from_time: "19:00:00"
+      to_time: "22:30:00"
+      preheat: true
