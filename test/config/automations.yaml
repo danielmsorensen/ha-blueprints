@@ -76,6 +76,69 @@
         - person.one
       notify_script: script.notify_people_at_home
 
+- id: ci_journey_tracker_all
+  alias: "CI journey_tracker: all inputs"
+  use_blueprint:
+    path: travel/journey_tracker.yaml
+    input:
+      person_a: person.one
+      person_b: person.two
+      a_zones:
+        - zone.work_one
+      b_zones:
+        - zone.work_two
+        - zone.gym
+      eta_a_to_b: sensor.one_to_two
+      eta_b_to_a: sensor.two_to_one
+      notify_script: script.notify_people_at_home
+      ring_script: script.ring_until_acknowledged
+      key: journey
+      after: "15:00:00"
+      before: "23:59:00"
+      weekdays:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+      min_eta: 9
+      eta_change: 3
+      realert_gap: 10
+      nearby_eta: 5
+      nearby_km: 2
+      arrived_km: 0.2
+      arrived_eta: 1
+      refresh_min: 2
+      refresh_max: 5
+      timeout: 120
+      request_location: true
+      tap_url: /dashboard-home/people
+      live_channel: Journeys
+      stop_label: Stop
+      alarm_channel: Journey alarm
+      ios_sound: default
+      static_maps_key: test-key
+      omw_label: On my way
+      seen_label: Seen
+      reply_omw: "{{ receiver }} is coming"
+      reply_seen_almost: "{{ receiver }} has seen you're nearly here"
+      reply_seen_arrived: "{{ receiver }} has seen that you've arrived"
+      reply_not_seen: "{{ receiver }} hasn't seen it"
+      debug_people:
+        - person.one
+
+- id: ci_journey_tracker_minimal
+  alias: "CI journey_tracker: defaults only"
+  use_blueprint:
+    path: travel/journey_tracker.yaml
+    input:
+      person_a: person.one
+      person_b: person.two
+      eta_a_to_b: sensor.one_to_two
+      eta_b_to_a: sensor.two_to_one
+      notify_script: script.notify_people_at_home
+      ring_script: script.ring_until_acknowledged
+
 - id: ci_climate_engine_all
   alias: "CI climate_engine: all inputs"
   use_blueprint:

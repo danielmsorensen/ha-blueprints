@@ -8,7 +8,8 @@ blueprint:
 
 
     Call it from an automation with `people`, `message` and optional `title`,
-    `tag`, `action_id`, `action_title`, `only_home` and `clear`. Setup notes:
+    `tag`, `action_id`, `action_title`, `only_home`, `clear`, `data`,
+    `data_android`, `data_ios` and `platform`. Setup notes:
     https://github.com/danielmsorensen/ha-blueprints#notify-people-at-home
   domain: script
   author: Daniel Sørensen
@@ -89,6 +90,33 @@ fields:
     default: false
     selector:
       boolean: {}
+  data:
+    name: Extra data
+    description: >-
+      Merged into the notification data, overriding the defaults (e.g. push,
+      actions, live_update).
+    selector:
+      object: {}
+  data_android:
+    name: Extra data (Android)
+    description: Merged after Extra data, for Android phones only.
+    selector:
+      object: {}
+  data_ios:
+    name: Extra data (iOS)
+    description: Merged after Extra data, for iPhones only.
+    selector:
+      object: {}
+  platform:
+    name: Platform
+    description: Only send to (or clear on) these phones.
+    default: all
+    selector:
+      select:
+        options:
+          - all
+          - android
+          - ios
 
 mode: parallel
 max: 20
@@ -103,6 +131,10 @@ sequence:
       home_only: "{{ (only_home | default(true)) | bool }}"
       clearing: "{{ (clear | default(false)) | bool }}"
       tag_value: "{{ tag | default('') }}"
+      extra_data: "{{ data | default({}, true) }}"
+      extra_android: "{{ data_android | default({}, true) }}"
+      extra_ios: "{{ data_ios | default({}, true) }}"
+      platform_filter: "{{ platform | default('all', true) }}"
       # Each person's phones: their mobile_app device trackers. A mobile app's
       # notify action is named after the device's registered name.
       targets: >-
@@ -112,12 +144,16 @@ sequence:
             {%- for t in state_attr(p, 'device_trackers') or [] -%}
               {%- set d = device_id(t) -%}
               {%- if d and 'mobile_app' in (device_attr(d, 'identifiers') | map('first') | list) -%}
-                {%- set ns.out = ns.out + ['notify.mobile_app_' ~ (device_attr(d, 'name') | slugify)] -%}
+                {%- set os = 'ios' if device_attr(d, 'manufacturer') == 'Apple' else 'android' -%}
+                {%- set svc = 'notify.mobile_app_' ~ (device_attr(d, 'name') | slugify) -%}
+                {%- if platform_filter in ['all', os] and svc not in ns.out | map(attribute='service') | list -%}
+                  {%- set ns.out = ns.out + [{'service': svc, 'platform': os}] -%}
+                {%- endif -%}
               {%- endif -%}
             {%- endfor -%}
           {%- endif -%}
         {%- endfor -%}
-        {{ ns.out | unique | list }}
+        {{ ns.out }}
       notification_data: >-
         {%- set d = {'importance': 'high', 'priority': 'high', 'ttl': 0, 'channel': channel} -%}
         {%- if tag_value -%}
@@ -141,16 +177,19 @@ sequence:
             - condition: template
               value_template: "{{ clearing }}"
           then:
-            - action: "{{ repeat.item }}"
+            - action: "{{ repeat.item.service }}"
               continue_on_error: true
               data:
                 message: clear_notification
                 data:
                   tag: "{{ tag_value }}"
           else:
-            - action: "{{ repeat.item }}"
+            - action: "{{ repeat.item.service }}"
               continue_on_error: true
               data:
                 title: "{{ title | default('') }}"
                 message: "{{ message | default('') }}"
-                data: "{{ notification_data }}"
+                # Shallow merge, later wins: defaults, Extra data, platform data.
+                data: >-
+                  {{ dict(dict(notification_data, **extra_data),
+                          **(extra_ios if repeat.item.platform == 'ios' else extra_android)) }}

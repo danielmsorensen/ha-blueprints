@@ -15,6 +15,22 @@ notify_people_at_home_defaults:
   use_blueprint:
     path: notify/people_at_home.yaml
 
+ring_until_acknowledged:
+  alias: "CI ring_until_acknowledged: all inputs"
+  use_blueprint:
+    path: notify/ring_until_acknowledged.yaml
+    input:
+      notify_script: script.notify_people_at_home
+      interval: 30
+      max_duration: 300
+
+ring_until_acknowledged_defaults:
+  alias: "CI ring_until_acknowledged: defaults only"
+  use_blueprint:
+    path: notify/ring_until_acknowledged.yaml
+    input:
+      notify_script: script.notify_people_at_home
+
 climate_rule_wfh_office:
   alias: "CI climate_rule: all inputs"
   use_blueprint:
