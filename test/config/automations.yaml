@@ -75,3 +75,52 @@
       people:
         - person.one
       notify_script: script.notify_people_at_home
+
+- id: ci_journey_tracker_all
+  alias: "CI journey_tracker: all inputs"
+  use_blueprint:
+    path: travel/journey_tracker.yaml
+    input:
+      person_a: person.one
+      person_b: person.two
+      a_zones:
+        - zone.work_one
+      b_zones:
+        - zone.work_two
+        - zone.gym
+      eta_a_to_b: sensor.one_to_two
+      eta_b_to_a: sensor.two_to_one
+      notify_script: script.notify_people_at_home
+      ring_script: script.ring_until_acknowledged
+      key: journey
+      after: "15:00:00"
+      before: "23:59:00"
+      weekdays:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+      min_eta: 9
+      eta_change: 3
+      refresh_min: 2
+      refresh_max: 5
+      timeout: 120
+      request_location: true
+      tap_url: /dashboard-home/people
+      live_channel: Journeys
+      stop_label: Stop
+      debug_people:
+        - person.one
+
+- id: ci_journey_tracker_minimal
+  alias: "CI journey_tracker: defaults only"
+  use_blueprint:
+    path: travel/journey_tracker.yaml
+    input:
+      person_a: person.one
+      person_b: person.two
+      eta_a_to_b: sensor.one_to_two
+      eta_b_to_a: sensor.two_to_one
+      notify_script: script.notify_people_at_home
+      ring_script: script.ring_until_acknowledged
