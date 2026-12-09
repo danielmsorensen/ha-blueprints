@@ -118,6 +118,12 @@
       alarm_channel: Journey alarm
       ios_sound: default
       static_maps_key: test-key
+      omw_label: On my way
+      seen_label: Seen
+      reply_omw: "{{ receiver }} is coming"
+      reply_seen_almost: "{{ receiver }} has seen you're nearly here"
+      reply_seen_arrived: "{{ receiver }} has seen that you've arrived"
+      reply_not_seen: "{{ receiver }} hasn't seen it"
       debug_people:
         - person.one
 
