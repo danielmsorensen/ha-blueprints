@@ -81,6 +81,11 @@ whether home or not.
   channel or sound.
 - `final_message`: left behind after a timeout.
 - `event_data`: copied into the done event.
+- `platform`: `all` (default), `android` or `ios`.
+- `keep`: don't clear the notification when answered; the caller updates it
+  (e.g. a live view that rang).
+- Ringing notifications can be swiped away (counts as an answer) unless
+  `data` sets `persistent`/`sticky`.
 
 ### Results
 
@@ -193,12 +198,15 @@ a live view of the journey:
 - The ETA moving 3 min or more from the last alerted one alerts again (at
   most every 10 min). Android: the live view vibrates. iOS: a separate "ETA now
   18:46 (+4 min)" notification.
-- **Almost here** (ETA 5 min or less, or within 2 km): rings until answered,
-  with a map (iOS: interactive map; Android: a Static Maps image if a key is
-  set). Buttons **On my way** and **Seen**; an Android swipe counts as Seen.
+- **Almost here** (ETA 5 min or less, or within 2 km): rings until answered
+  (every 30 s, up to 5 min), with buttons **On my way** and **Seen**.
+  - Android: the live view itself rings, staying pinned at the top, with a
+    Static Maps image if a key is set. Answer with the buttons.
+  - iPhone: a separate notification with an interactive map (Live Activities
+    can't have buttons). Answer with the buttons.
 - **Arrived** (same zone, within 200 m, or ETA under 1 min): the live view
-  ends. It rings again only if "almost here" wasn't answered; otherwise it's
-  one loud notification.
+  ends. It rings again only if "almost here" wasn't answered (Android: in place
+  of the live view); otherwise it's one loud notification.
 - The traveller gets the answer: "Ning is coming", "Ning has seen you're
   nearly here", or after 5 min "Ning hasn't seen it" (sent with `car_ui`
   for Android Auto).
@@ -273,7 +281,10 @@ Distances are in HA's unit system (km for metric).
 ### Limits
 
 - iOS Live Activities can't have buttons yet: Stop is Android only.
-- iOS doesn't report a swipe, so iPhones answer the ringing with buttons only.
+- Answer the ringing with the buttons: the Android live view can't be swiped,
+  and iOS doesn't report a swipe.
+- While Android's live view rings, its countdown/progress isn't refreshed
+  (the ring re-sends the same view).
 - A Home Assistant restart drops a running journey; on start-up its live
   view is cleared.
 - Reloading or re-importing the automation mid-journey drops it without
