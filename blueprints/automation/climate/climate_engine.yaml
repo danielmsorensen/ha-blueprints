@@ -115,7 +115,7 @@ blueprint:
           domain: input_text
 
 mode: queued
-max: 2
+max: 5
 max_exceeded: silent
 
 triggers:
@@ -136,6 +136,8 @@ triggers:
     id: tick
   - trigger: state
     entity_id: !input watch
+    # State changes only: a phone's GPS attributes update every few seconds.
+    to: ~
     id: tick
 
 variables:
@@ -279,7 +281,11 @@ actions:
           {%- set ns3.d = dict(ns3.d, **{a: ns.d.get(a, 'off')}) -%}
         {%- endfor -%}
         {{ dict(desired=ns3.d, active=ns.active | reverse | list, errors=ns.errors) }}
-      resend: "{{ trigger.id in ['resend', 'enabled'] or stored.get('r', 1) == 1 }}"
+      # A manual run (Run, or automation.trigger from e.g. a nightly
+      # automation) resends everything, undoing manual thermostat changes.
+      resend: >-
+        {{ trigger.id is not defined or trigger.id in ['resend', 'enabled']
+           or stored.get('r', 1) == 1 }}
       old: "{{ stored.get('d', {}) }}"
       changed: >-
         {{ plan.desired.items()

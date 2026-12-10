@@ -339,6 +339,10 @@ If a thermostat goes unavailable (e.g. the hub drops), everything is resent
 once it's back. Problems (unknown profile, a labelled script that isn't a
 rule) show as a persistent notification.
 
+**Resync:** running the engine by hand (**Run**, or `automation.trigger` from
+another automation) resends every room, undoing manual thermostat changes.
+E.g. a nightly automation at 23:30 so an evening tweak doesn't heat all night.
+
 ### Helpers to create
 
 | Helper | Type | Notes |
