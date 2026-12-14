@@ -24,6 +24,8 @@
       notify_script: script.notify_people_at_home
       notification_title: Bin Night
       done_label: Mark completed
+      resend: true
+      resend_time: "19:30:00"
       sync_interval: 2
 
 - id: ci_task_sync_minimal
