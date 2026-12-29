@@ -4,10 +4,11 @@ blueprint:
     Keeps "today" and "tomorrow" day-type selects (e.g. Workday, WFH, Weekend,
     Holiday) up to date for other automations to use. An event in the calendar
     whose title is one of the select's options sets that day's type (any
-    length, e.g. a week titled "Holiday"); otherwise the weekday defaults
-    apply. Today is set at midnight and can then be changed by hand for the
-    rest of the day. Optionally, if someone is still home at a set time on a
-    workday, today becomes a WFH day.
+    length, e.g. a week titled "Holiday"; the shortest matching event wins);
+    otherwise the weekday defaults apply. Both can be changed by hand: the
+    pick sticks until midnight, and a hand-picked tomorrow becomes today.
+    Optionally, if someone is still home at a set time on a workday, today
+    becomes a WFH day.
 
 
     Setup notes:
@@ -26,7 +27,9 @@ blueprint:
           domain: input_select
     tomorrow:
       name: Tomorrow select
-      description: Dropdown helper with the same options. Set by this automation only.
+      description: >-
+        Dropdown helper with the same options. A pick made by hand sticks and
+        becomes today at midnight.
       selector:
         entity:
           domain: input_select
@@ -116,7 +119,7 @@ max: 3
 triggers:
   - trigger: time
     at: "00:00:00"
-    id: both
+    id: midnight
   - trigger: state
     entity_id: !input calendar
     to: "on"
@@ -141,6 +144,21 @@ variables:
   wfh_days: !input wfh_days
   weekend_days: !input weekend_days
   people: !input still_home_people
+  # A pick made by hand (its change carries a user) sticks until midnight. At
+  # midnight, a tomorrow picked by hand yesterday becomes today.
+  since: >-
+    {{ (today_at('00:00')
+        - timedelta(days=1 if trigger.id == 'midnight' else 0)).isoformat() }}
+  picked_today: >-
+    {% set s = states[today] %}
+    {{ s is not none and s.context.user_id is not none
+       and s.last_updated >= as_datetime(since) }}
+  picked_tomorrow: >-
+    {% set s = states[tomorrow] %}
+    {{ s is not none and s.context.user_id is not none
+       and s.last_updated >= as_datetime(since) }}
+  carried: >-
+    {{ states(tomorrow) if trigger.id == 'midnight' and picked_tomorrow else '' }}
 
 actions:
   - choose:
@@ -159,12 +177,16 @@ actions:
               option: "{{ wfh_type }}"
     default:
       - repeat:
-          for_each: "{{ [0, 1] if trigger.id == 'both' else [1] }}"
+          for_each: "{{ [0, 1] if trigger.id in ['midnight', 'both'] else [1] }}"
           sequence:
             - variables:
                 start: "{{ (today_at('00:00') + timedelta(days=repeat.item)).isoformat() }}"
                 end: "{{ (today_at('00:00') + timedelta(days=repeat.item + 1)).isoformat() }}"
                 target: "{{ today if repeat.item == 0 else tomorrow }}"
+                keep: >-
+                  {{ (repeat.item == 0 and trigger.id == 'both' and picked_today)
+                     or (repeat.item == 1 and trigger.id != 'midnight'
+                         and picked_tomorrow) }}
                 events: null
             - action: calendar.get_events
               continue_on_error: true
@@ -177,18 +199,30 @@ actions:
             - variables:
                 option: >-
                   {% set opts = state_attr(target, 'options') or [] %}
-                  {% set titles = (events or {}).get(calendar, {}).get('events', [])
-                     | map(attribute='summary') | map('trim') | map('lower') | list %}
-                  {% set ns = namespace(o=none) %}
-                  {% for o in opts if ns.o is none and o | lower in titles %}
-                    {% set ns.o = o %}
+                  {% set lower = opts | map('lower') | list %}
+                  {% set ns = namespace(o=none, d=none) %}
+                  {% for e in (events or {}).get(calendar, {}).get('events', []) %}
+                    {% set t = (e.summary or '') | trim | lower %}
+                    {% set s = as_datetime(e.start) %}
+                    {% set f = as_datetime(e.end) %}
+                    {% set d = (f - s).total_seconds() if s and f else 0 %}
+                    {% if t in lower and (ns.d is none or d < ns.d) %}
+                      {% set ns.o = opts[lower.index(t)] %}
+                      {% set ns.d = d %}
+                    {% endif %}
                   {% endfor %}
                   {% set wd = as_datetime(start).strftime('%a') | lower %}
-                  {{ ns.o or (wfh_type if wd in wfh_days
-                     else weekend_type if wd in weekend_days else workday_type) }}
-            - action: input_select.select_option
-              continue_on_error: true
-              target:
-                entity_id: "{{ target }}"
-              data:
-                option: "{{ option }}"
+                  {% if repeat.item == 0 and carried in opts %}
+                    {{ carried }}
+                  {% else %}
+                    {{ ns.o or (wfh_type if wd in wfh_days
+                       else weekend_type if wd in weekend_days else workday_type) }}
+                  {% endif %}
+            - if: "{{ not keep }}"
+              then:
+                - action: input_select.select_option
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ target }}"
+                  data:
+                    option: "{{ option }}"

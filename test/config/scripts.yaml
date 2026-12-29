@@ -66,3 +66,22 @@ climate_rule_row_picker:
       from_time: "19:00:00"
       to_time: "22:30:00"
       preheat: true
+
+set_day_type:
+  alias: "CI set_day_type: all inputs"
+  use_blueprint:
+    path: household/set_day_type.yaml
+    input:
+      calendar: calendar.day_types
+      today: input_select.day_type
+      tomorrow: input_select.day_type_tomorrow
+      types: [Workday, WFH, Weekend, Holiday, Away]
+
+set_day_type_defaults:
+  alias: "CI set_day_type: defaults only"
+  use_blueprint:
+    path: household/set_day_type.yaml
+    input:
+      calendar: calendar.day_types
+      today: input_select.day_type
+      tomorrow: input_select.day_type_tomorrow

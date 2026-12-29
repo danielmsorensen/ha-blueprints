@@ -1,0 +1,100 @@
+blueprint:
+  name: Set day type
+  description: >-
+    A form for setting the day type of a date range (e.g. a week of Holiday):
+    pick the type and the first and last day. It adds an all-day event to the
+    Day type blueprint's calendar and updates today's and tomorrow's selects
+    straight away if the range covers them. A shorter event wins over a longer
+    one, so a single WFH day inside a Holiday week works.
+
+
+    Setup notes:
+    https://github.com/danielmsorensen/ha-blueprints#set-day-type
+  domain: script
+  author: Daniel Sørensen
+  source_url: https://github.com/danielmsorensen/ha-blueprints/blob/main/blueprints/script/household/set_day_type.yaml
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    calendar:
+      name: Calendar
+      description: The Day type blueprint's calendar (a Local Calendar).
+      selector:
+        entity:
+          domain: calendar
+    today:
+      name: Today select
+      selector:
+        entity:
+          domain: input_select
+    tomorrow:
+      name: Tomorrow select
+      selector:
+        entity:
+          domain: input_select
+    types:
+      name: Day types
+      description: The options offered in the form. Use the selects' options.
+      default: [Workday, WFH, Weekend, Holiday]
+      selector:
+        select:
+          multiple: true
+          custom_value: true
+          options: [Workday, WFH, Weekend, Holiday]
+
+mode: queued
+icon: mdi:calendar-edit
+
+fields:
+  type:
+    name: Day type
+    required: true
+    selector:
+      select:
+        options: !input types
+  first_day:
+    name: First day
+    required: true
+    selector:
+      date: {}
+  last_day:
+    name: Last day
+    description: Leave empty for a single day.
+    selector:
+      date: {}
+
+variables:
+  calendar: !input calendar
+  today_select: !input today
+  tomorrow_select: !input tomorrow
+  first: "{{ first_day }}"
+  last: "{{ last_day if last_day is defined and last_day else first_day }}"
+
+sequence:
+  - if: "{{ last < first }}"
+    then:
+      - stop: The last day is before the first day.
+        error: true
+  - action: calendar.create_event
+    target:
+      entity_id: "{{ calendar }}"
+    data:
+      summary: "{{ type }}"
+      start_date: "{{ first }}"
+      # end_date is exclusive
+      end_date: "{{ (as_datetime(last) + timedelta(days=1)).date() | string }}"
+  - repeat:
+      for_each:
+        - day: "{{ now().date() | string }}"
+          select: "{{ today_select }}"
+        - day: "{{ (now() + timedelta(days=1)).date() | string }}"
+          select: "{{ tomorrow_select }}"
+      sequence:
+        - if: "{{ first <= repeat.item.day <= last }}"
+          then:
+            - action: input_select.select_option
+              continue_on_error: true
+              target:
+                entity_id: "{{ repeat.item.select }}"
+              data:
+                option: "{{ type }}"

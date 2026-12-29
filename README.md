@@ -15,6 +15,7 @@ stable and beta Home Assistant releases.
 | [Climate engine](#climate-rules) | Heats rooms from layered rule scripts + a Matrix Helper matrix, with preheat | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fclimate%2Fclimate_engine.yaml) |
 | [Climate rule](#climate-rules) | Script: one rule for the climate engine (conditions, window, profile) | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fclimate%2Fclimate_rule.yaml) |
 | [Day type](#day-type) | Today/tomorrow day type (Workday, WFH, Weekend, Holiday...) from weekdays + a calendar | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fhousehold%2Fday_type.yaml) |
+| [Set day type](#set-day-type) | Script: form to set a date range's day type (adds the calendar event) | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdanielmsorensen%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fhousehold%2Fset_day_type.yaml) |
 
 ---
 
@@ -376,14 +377,27 @@ logbook:
 Sets two dropdown helpers, today and tomorrow, whose options are the day
 types (e.g. Workday, WFH, Weekend, Holiday). For each day:
 
-1. An event in the calendar titled with an option (any case) wins. Use a
-   Local Calendar: a week-long "Holiday" event, or "WFH" for an odd day.
+1. An event in the calendar titled with an option (any case) wins; if several
+   match, the shortest. Use a Local Calendar: a week-long "Holiday" event, or
+   "WFH" for an odd day inside it. The [Set day type](#set-day-type) script
+   adds these from a form.
 2. Otherwise the weekday defaults: WFH days, weekend days, else workday.
 
-Today is set at midnight (and when a calendar event starts), then is yours to
-change by hand until midnight. Tomorrow is refreshed hourly. Optionally, if
-one of the listed people is still home at the check time on a workday, today
-becomes WFH.
+Today is set at midnight and when a calendar event starts. Tomorrow is
+refreshed hourly. A pick you make by hand in either select sticks until
+midnight, and a hand-picked tomorrow becomes today at midnight. Optionally,
+if one of the listed people is still home at the check time on a workday,
+today becomes WFH.
+
+## Set day type
+
+[`blueprints/script/household/set_day_type.yaml`](blueprints/script/household/set_day_type.yaml)
+
+A form for the Day type calendar: pick the type, the first day and
+(optionally) the last day. It adds an all-day event titled with the type and
+updates the today/tomorrow selects at once if the range covers them. Put it on
+a dashboard as a button (tap action: more info on the script) to get the
+form.
 
 ## Updating
 
